@@ -11,24 +11,24 @@ editor: visual
 ---
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-library(readxl)
-library(dplyr)
-library(tidyverse)
-library(lubridate)
-library(stringr)
-library(lubridate) # used in function mutate()
-library(gt) # to get a tabular format for the summary statistics
-library(tibble)
-
-#scatter plot matrix
-library(ggplot2)
-library(GGally)
-library(patchwork)
-
-#modeling
-library(lme4)
-library(sandwich)
-library(lmtest)
+# library(readxl)
+# library(dplyr)
+# library(tidyverse)
+# library(lubridate)
+# library(stringr)
+# library(lubridate) # used in function mutate()
+# library(gt) # to get a tabular format for the summary statistics
+# library(tibble)
+# 
+# #scatter plot matrix
+# library(ggplot2)
+# library(GGally)
+# library(patchwork)
+# 
+# #modeling
+# library(lme4)
+# library(sandwich)
+# library(lmtest)
 ```
 
 ## Via Ride Data (All Rides Requested During Study Period)
@@ -38,410 +38,149 @@ library(lmtest)
 via_rides <- read.csv("~/Documents/wilson_ride/data/via_ride_data.csv")
 ```
 
-## ride_data (survey/qualtrics data set)
+## Qualtrics Well-Being Survey Data (All Surveys Started During Study Period)
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-
+# See code/qualtrics_wellbeing_survey_data.R for how these data are cleaned
+wellbeing_survey <- read.csv("~/Documents/wilson_ride/data/qualtrics_wellbeing_survey_data.csv")
 ```
 
-## Three conditions to merge on
+## Additional Data Cleaning / Exclusions 
 
-\(1\) unique_id (in ride_data) should match with Rider_ID (in ride_full)
+Starting out, we had n = `r nrow(wellbeing_survey) + 1` attempts at the well-being survey from the Qualtrics dataset and n = `r nrow(via_rides)` rides requested from the Via dataset. These sample sizes were slightly reduced for the actual analysis due to the following exclusions.
 
-\(2\) Filter first_ride_of_day == TRUE (in ride_full)
+#### Exclusion 1: Invalid Via/Rider IDs in the Qualtrics dataset (10 survey attempts removed)
 
-\(3\) creation_date (in ride_full) should match survey_date (in ride_data)
+There were n = `r sum(wellbeing_survey$num_via == "0")` survey responses excluded because they seemed to have invalid Via IDs (all had `via = "wilso_0"`).
 
-## Data Cleaning
+```{r}
+# Exclude rows/survey attempts all with the same, seemingly invalid Via ID of "wilso_0"
+wellbeing_survey <- wellbeing_survey|> 
+  dplyr::filter(num_via != "0") 
+```
 
-#### (1) Filtering ride_data to have only rows that only correspond to Request_Status == "Completed" in the ride_full data set.
+#### Exclusion 2: Rider IDs that took the survey but had no rides in the Via dataset during the study period (56 riders, 64 survey responses removed) 
 
-There are 387 such rows corresponding to 313 individuals.
+Technically, if these riders did not request any rides through Via during the study period, they should not have been eligible to complete the survey. Perhaps, it is possible that another rider sent them the link to the survey. *Keep in mind that this is actually a conservative exclusion, as we didn't require the rides to be on the same day as the survey. Simply that the survey respondents actually used the service at least once during the entire 8-week period.*
 
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-noncomplete_ids <- ride_full |>
-  filter((Request_Status != "Completed" | is.na(Request_Status)),
-         first_ride_of_day == TRUE) |>
-  distinct(Rider_ID, creation_date)
-
-ride_data |>
-  semi_join(noncomplete_ids,
-            by = c("unique_id"   = "Rider_ID",
-                   "survey_date" = "creation_date")) |>
+```{r}
+# Count how many riders, survey attempts were by people who requested no rides
+no_rides <- setdiff(unique(wellbeing_survey$num_via), unique(via_rides$Rider_ID))
+length(no_rides)
+wellbeing_survey |> 
+  dplyr::filter(num_via %in% no_rides) |> 
   nrow()
 
-ride_data |>
-  semi_join(noncomplete_ids,
-            by = c("unique_id"   = "Rider_ID",
-                   "survey_date" = "creation_date")) |>
-  distinct(unique_id) |>
-  nrow()
+# Exclude rows/survey attempts from rider IDs with no ride requests during the entire study period
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::filter(!(num_via %in% no_rides))
 ```
 
-Remove these 387 rows from ride_data because they correspond to rows where the ride was not completed by the individuals who started the survey.
+## Coding/Re-Coding Variables
+
+#### 1: The Likert scale for Saturday's well-being question was the reverse to all the other days, since 1 = never lonely (the best) and 7 = very often lonely (the worst). So, we had to reverse `wellbeing` when `day == "Saturday"` for consistency across all six days' well-being questions. 
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-#remove these 387 rows, why? the ride was not completed by the individuals who started this survey
-ride_data <- ride_data |>
-  anti_join(noncomplete_ids,
-            by = c("unique_id"   = "Rider_ID",
-                   "survey_date" = "creation_date")) #1573 rows
-nrow(ride_data)
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(wellbeing = dplyr::if_else(condition = day == "Saturday", 
+                                           true = 8 - wellbeing, 
+                                           false = wellbeing))
 ```
 
-After removing these rows ride_data now has 1573 rows.
-
-#### (2) Filtering ride_full for Request_Status == "Completed"
+### 2: From the ride request creation time / survey start time, we created categorical variables in both the Via and Qualtrics datasets for the `time_of_day`, equal to `"Morning"` if before 12:00pm, `"Afternoon"` if between 12:00-5:00pm, and `"Evening"` if after 5:00pm. 
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-ride_full <- ride_full |>
-  filter(Request_Status == "Completed") 
-nrow(ride_full)
-```
-
-After removing these rows ride_full now has 34,852 rows.
-
-#### (3) Filter ride_data to have rows where unique_id (in ride_data) matches with Rider_ID (in ride_full).
-
-There are 92 such rows corresponding to 82 individuals.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-id_mismatch = ride_data |> 
-  anti_join(ride_full, by = c("unique_id" = "Rider_ID")) 
-nrow(id_mismatch)
-n_distinct(id_mismatch$unique_id)
-```
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-ride_data <- ride_data |>
-  semi_join(ride_full, by = c("unique_id" = "Rider_ID")) #1481 rows
-nrow(ride_data)
-```
-
-After removing these rows ride_data now has 1481 rows.
-
-#### (4) Each row in ride_data should have a distinct pair of (unique_id, survey_date).
-
-There are only 1413 rows in ride_data with a distinct pair of both unique_id and survey_date. But the number of rows in ride_data is 1481.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-# obtain distinct pairs of (unique_id, survey_date) from ride_data
-surveys <- ride_data |>
-  distinct(unique_id, survey_date) 
-nrow(surveys) #1413 rows 
-#a person-day appearing 3 times contributes 2 to this 68 (1481-1413)
-```
-
-1413 \< 1481, therefore, there are dupes in the survey data which must be removed. Dupes happen when an individual takes more than one survey in a day. There are 68 (1481-1413) such dupe surveys which must be removed.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-dupes <- ride_data |>
-  group_by(unique_id, survey_date) |>
-  filter(n() > 1) |>
-  ungroup()  #133 dupes (this is larger than 68 because it includes the first survey taken on each day as well)
-#nrow(dupes)
-
-#Remove 68 surveys 
-ride_data <- ride_data |>
-  group_by(unique_id, survey_date) |>
-  slice_min(start_time, n = 1, with_ties = FALSE) |>
-  ungroup()
-
-nrow(ride_data)
-```
-
-After removing these rows ride_data now has 1413 rows.
-
-#### (5) Filter out the rows in ride_data that don't match with a row in ride_full when the 3 merging conditions are applied.
-
-There are 155 such rows.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-ride_full_first <- ride_full |>
-  filter(first_ride_of_day == TRUE)          # condition 2
-
-ride_data |>
-  anti_join(ride_full_first,
-            by = c("unique_id"   = "Rider_ID",           # condition 1
-                   "survey_date" = "creation_date")) |>  # condition 3
-  nrow()
-```
-
-Remove these 155 surveys, they correspond to individuals who took a survey but didn't book a ride right afterwards.
-
-Yes, removing these rows is the correct decision, since the well_being scores are particular to that specific date.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-ride_data = ride_data |>
-  semi_join(ride_full_first,
-            by = c("unique_id"   = "Rider_ID",
-                   "survey_date" = "creation_date"))
-nrow(ride_data)
-```
-
-After removing these rows ride_data now has 1258 rows.
-
-#### Let's also find the number of rows in ride_data which correspond to Booking_Method == c("Agent", "Web Application") in the ride_full dataset (the 3 merging conditions are used here). It was decided to keep these surveys.
-
-There are 9 such surveys corresponding to 8 individuals.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-agent_web_ids <- ride_full |>
-  filter(Booking_Method %in% c("Agent", "Web Application"),
-         first_ride_of_day == TRUE) |>
-  distinct(Rider_ID, creation_date)
-
-# ride_data rows matching on both id and date
-ride_data |>
-  semi_join(agent_web_ids,
-            by = c("unique_id"   = "Rider_ID",
-                   "survey_date" = "creation_date")) |>
-  nrow()
-
-# distinct individuals
-ride_data |>
-  semi_join(agent_web_ids,
-            by = c("unique_id"   = "Rider_ID",
-                   "survey_date" = "creation_date")) |>
-  distinct(unique_id) |>
-  nrow()
-```
-
-#### 🌟 Table summarizing the Data Cleaning carried out.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-
-cleaning_steps <- tribble(
-  ~Description, ~rows_removed_ride_data, ~rows_removed_ride_full, ~nrow_ride_data, ~nrow_ride_full,
-  "Step 0: Initial datasets before any cleaning.",
-  NA,  NA,  1960L, 45190L,
-  "Step 1: Filtering ride_data to have only rows that correspond to Request_Status == \"Completed\" in the ride_full dataset.",
-  387L, NA,  1573L, 45190L,
-  "Step 2: Filtering ride_full for Request_Status == \"Completed\".",
-  NA,  10338L, 1573L, 34852L,
-  "Step 3: Filter ride_data to have rows where unique_id (in ride_data) matches with Rider_ID (in ride_full).",
-  92L, NA,  1481L, 34852L,
-  "Step 4: Each row in ride_data should have a distinct pair of (unique_id, survey_date).",
-  68L, NA,  1413L, 34852L,
-  "Step 5: Filter out the rows in ride_data that don't match with a row in ride_full when the 3 merging conditions are applied.",
-  155L, NA,  1258L, 34852L
-)
-cleaning_steps |>
-  gt() |>
-  tab_header(
-    title = "Summary of Data Cleaning Steps",
-  ) |>
-  cols_label(
-    Description            = "Description",
-    rows_removed_ride_data = html("nrow removed from <br>ride_data"),
-    rows_removed_ride_full = html("nrow removed from <br>ride_full"),
-    nrow_ride_data         = html("nrow<br>ride_data"),
-    nrow_ride_full         = html("nrow<br>ride_full")
-  ) |>
-  sub_missing(columns = everything(), missing_text = "—") |>
-  cols_align(align = "center",
-             columns = c(rows_removed_ride_data, rows_removed_ride_full,
-                         nrow_ride_data, nrow_ride_full)) |>
-  cols_align(align = "left", columns = Description) |>
-  cols_width(
-    Description ~ px(340),
-    everything() ~ px(90)
-  ) |>
-  tab_options(table.font.size = px(12))
-```
-
-## Creating New Variables
-
-### (1) Reverse Scale Saturday in ride_data
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-
-ride_data <- ride_data %>%
-  mutate(
-    Saturday_raw = as.integer(as.character(Saturday)),
-    Saturday     = factor(8L - Saturday_raw, levels = 1:7, ordered = TRUE)
+# Add time_of_day variable to Qualtrics well-being surveys
+via_rides <- via_rides |> 
+  dplyr::mutate(
+    time_of_day = dplyr::case_when(
+      as.integer(substr(creation_time, 1, 2)) < 12 ~ "Morning",
+      as.integer(substr(creation_time, 1, 2)) < 18 ~ "Afternoon",
+      TRUE ~ "Evening"
+    ), 
+    time_of_day = factor(x = time_of_day, 
+                         levels = c("Morning", "Afternoon", "Evening"))
   )
-```
-
-The variable *Saturday* is now reversed. The variable *Saturday_raw* has the initial variable before reversing.
-
-### (2) Creating the variable hour in ride_data
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-
-ride_data <- ride_data |>
-  mutate(hour = as.numeric(start_time) %/% 3600)
-```
-
-### (3) Creating the variable well_being_score in ride_data
-
-There are 109 rows with NA values in the well_being_score column.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-
-ride_data <- ride_data %>%
-  mutate(
-    well_being_score = coalesce(
-      as.integer(as.character(Monday)),
-      as.integer(as.character(Tuesday)),
-      as.integer(as.character(Wednesday)),
-      as.integer(as.character(Thursday)),
-      as.integer(as.character(Friday)),
-      as.integer(as.character(Saturday))
-    )
+table(via_rides$time_of_day)
+# Add time_of_day variable to Qualtrics well-being surveys
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(
+    time_of_day = dplyr::case_when(
+      as.integer(substr(start_time, 1, 2)) < 12 ~ "Morning",
+      as.integer(substr(start_time, 1, 2)) < 18 ~ "Afternoon",
+      TRUE ~ "Evening"
+    ), 
+    time_of_day = factor(x = time_of_day, 
+                         levels = c("Morning", "Afternoon", "Evening"))
   )
-
-sum(is.na(ride_data$well_being_score))
+table(wellbeing_survey$time_of_day)
 ```
 
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
+### 3: For people at least attempting the well-being surveys, microtransit use from the Via dataset was summarized in the 7 days prior to each survey `start_date` by various potential metrics. 
 
-ride_data %>%
-  group_by(incentive) %>%
-  summarise(
-    n          = n(),
-    wb_NA = sum(is.na(well_being_score)),
-    wb_NA_rate    = mean(is.na(well_being_score))   # proportion missing
-  ) %>%
-  mutate(wb_NA_pct = round(100 * wb_NA_rate, 1)) %>%
-  gt() %>%
-  tab_header(
-    title    = "Missing Well-Being Scores by Incentive Level"
-  )
-```
+Each survey attempt's date in the Qualtrics dataset was compared to the corresponding rider's full ride request history in the Via dataset. For ride requests at least 1 day but not more than 7 days prior to the survey attempt date (i.e., within the last week), microtransit use was summarized in the following ways:
 
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
+1.  `weekly_rides_requested`: the count of *all* rides requested,
 
-ride_data %>%
-  count(finished,
-        wb_is_NA = is.na(well_being_score)) %>%
-  tidyr::pivot_wider(names_from  = wb_is_NA,
-                     values_from = n,
-                     names_prefix = "wb_NA_",
-                     values_fill = 0) %>%
-  gt() %>%
-  tab_header(
-    title    = "Survey Completion vs. Well-Being Score Missingness"
-  )
-```
+2.  `weekly_rides_completed`: the count of rides *completed*,
 
-### (4) Creating column weekly_ride_count in ride_data
+3.  `weekly_prop_rides_completed`: the proportion of rides requested that were actually completed,
 
-Create a new data frame `pairs`. An example of what this data frame includes: If a person took 4 rides in the week before a given survey, that survey shows up as 4 rows in `pairs`.
+4.  `weekly_total_ride_duration`: the total time spent on rides (in minutes) across all rides completed,
 
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-# 1. ride log for survey takers from ride_full - individuals who didn't take even a single survey were not considered.
-ride_full_ids <- ride_full |>
-  filter(Rider_ID %in% ride_data$unique_id) |>
-  select(unique_id = Rider_ID, ride_date = creation_date)
+5.  `weekly_total_ride_distance`: the total distance traveled on rides (in miles) across all rides completed,
 
+6.  `weekly_mean_ride_duration`: the *average* time spent per ride (in minutes), and
 
-# 2. perform an inner_join
-pairs <- ride_data |>
-  inner_join(ride_full_ids, by = "unique_id", relationship = "many-to-many") |>
-  mutate(days_between = as.integer(survey_date - ride_date)) |>
-  filter(days_between > 0, days_between <= 7) |>
-  arrange(unique_id)  
+7.  `weekly_mean_ride_distance`: the *average* distance traveled per ride (in miles).
 
-#ride_date corresponds to the creation_date in ride_full 
-table(pairs$days_between) 
-```
+```{r}
+# Identify Rider IDs who attempted at least one survey 
+geq1_survey <- wellbeing_survey |> 
+  dplyr::pull(num_via) |> 
+  unique()
+length(geq1_survey) ## n = 906 riders started 1+ survey 
 
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-# 3. one row per survey, counting how many rides fell inside each survey's lookback window.
-counts <- pairs |>
-  count(unique_id, survey_date, name = "weekly_ride_count") # 1171 rows
+# Subset to Rider IDs in geq1_survey to reduce combinatoric/computational burden
+via_rides_geq1_survey <- via_rides |> 
+  dplyr::filter(Rider_ID %in% geq1_survey) |> 
+  dplyr::select(Rider_ID, creation_date, Request_Status, Ride_Duration, Ride_Distance)
+nrow(via_rides_geq1_survey) ## n = 24,018 rides requested 
 
-# 4. attach the counts to ride_data; surveys with no rides in the window get a count of zero.
-ride_data <- ride_data |>
-  left_join(counts, by = c("unique_id", "survey_date")) |>
-  mutate(weekly_ride_count = coalesce(weekly_ride_count, 0L))
+# Create many-to-many join of these riders' ride requests and survey attempts 
+pairs <- via_rides_geq1_survey |>
+  dplyr::inner_join(wellbeing_survey, 
+                    by = dplyr::join_by(Rider_ID == num_via), ## Must match ID 
+                    relationship = "many-to-many") 
 
-```
+# Calculate days between ride request creation and survey start 
+pairs <- pairs |> 
+  dplyr::mutate(days_between = as.numeric(as.Date(survey_date) - as.Date(creation_date))) |> 
+  ## Subset to ride requests up to 7 days before survey attempt (not including day-of)
+  dplyr::filter(days_between > 0, days_between <= 7)
 
-How many surveys with zero rides in weekly_ride_count were recorded?
+# Calculate summaries of ridership within 7 days of survey attempt 
+pairs <- pairs |> 
+  ## group by ID, survey date, day (in case of multiple surveys on a given date)
+  dplyr::group_by(Rider_ID, survey_date, day) |> 
+  dplyr::summarize(
+    weekly_rides_requested = dplyr::n(), 
+    weekly_rides_completed = sum(Request_Status == "Completed"), 
+    weekly_prop_rides_completed = mean(Request_Status == "Completed"), 
+    weekly_total_ride_duration = sum(Ride_Duration, na.rm = TRUE), 
+    weekly_total_ride_distance = sum(Ride_Distance, na.rm = TRUE), 
+    weekly_mean_ride_duration = mean(Ride_Duration, na.rm = TRUE), 
+    weekly_mean_ride_distance = mean(Ride_Distance, na.rm = TRUE)
+  ) 
 
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-sum(ride_data$weekly_ride_count == 0)
-```
-
-How many NAs are present in the weekly_ride_count column?
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-sum(is.na(ride_data$weekly_ride_count)) 
-```
-
-### (5) More Weekly Variables
-
-Creating the following six weekly variables in ride_data:
-
-- weekly_ride_distance
-
-- weekly_pickup_walking_distance_ft\*
-
-- weekly_dropoff_walking_distance_ft
-
-- weekly_ride_duration
-
-- weekly_waiting_time_to_pickup_minutes
-
-- weekly_deviation_minutes\*
-
-Columns Ride_Distance, Ride_Duration and Dropoff_Walking_Distance_ft in ride_full have NA values. Therefore, it is best to not include them in the analysis if possible. Based on the correlation between these six weekly variables (which we will be exploring), these variables were not suitable to be included in the analysis anyway.
-
-```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-ride_full |>
-  filter(Rider_ID %in% ride_data$unique_id) |>
-  select(Ride_Distance,
-         Ride_Duration,
-         Pickup_Walking_Distance_ft,
-         Dropoff_Walking_Distance_ft,
-         Waiting_time_to_pickup_minutes,
-         Deviation_minutes) |>
-  summary()
+pairs |> 
+  write.csv("~/Documents/wilson_ride/data/weekly_ridership_summary.csv", 
+            row.names = FALSE)
 ```
 
 Summary statistics of the newly created 6 weekly variables.
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
-#weekly ride characteristics, built with the same 7-day rule used for weekly_ride_count.
-# ---------------------------------------------------------------
-
-# 1. lean ride log for survey takers, carrying the six measures
-ride_log <- ride_full |>
-  filter(Rider_ID %in% ride_data$unique_id) |>
-  select(unique_id = Rider_ID,
-         ride_date = creation_date,
-         Request_Status,
-         Ride_Distance,
-         Pickup_Walking_Distance_ft,
-         Dropoff_Walking_Distance_ft,
-         Ride_Duration,
-         Waiting_time_to_pickup_minutes,
-         Deviation_minutes)
-
-# 2. one row per (survey, prior ride) pair inside the 7-day window
-pairs_measures <- ride_data |>
-  inner_join(ride_log, by = "unique_id", relationship = "many-to-many") |>
-  mutate(days_between = as.integer(survey_date - ride_date)) |>
-  filter(days_between > 0, days_between <= 7)
-
-# 3. collapse to one row per survey
-weekly_measures <- pairs_measures |>
-  group_by(unique_id, survey_date) |>
-  summarise(
-    weekly_completed_ride_count          = n(),
-    
-    # totals over the week
-    weekly_ride_distance                 = sum(Ride_Distance,                  na.rm = TRUE),
-    weekly_pickup_walking_distance_ft    = sum(Pickup_Walking_Distance_ft,     na.rm = TRUE),
-    weekly_dropoff_walking_distance_ft   = sum(Dropoff_Walking_Distance_ft,    na.rm = TRUE),
-    weekly_ride_duration                 = sum(Ride_Duration,                  na.rm = TRUE),
-    weekly_waiting_time_to_pickup_minutes = sum(Waiting_time_to_pickup_minutes, na.rm = TRUE),
-    weekly_deviation_minutes             = sum(Deviation_minutes,              na.rm = TRUE),
-    .groups = "drop"
-  )
-
 # attach to ride_data
 # Totals: a survey with no completed rides in the window gets 0.
 ride_data <- ride_data |>
