@@ -90,29 +90,31 @@ wellbeing_survey <- wellbeing_survey |>
   dplyr::arrange(study_week, desc(progress), start_date_time) ## arrange by week, progress, start date/time
 ## NOTE: I didn't have any rows where study_week has NA (prev. Ishara found 2)
 
-#removed 10 rows where via ID is "wilso_0"
-ride_data <- ride_data |>
-  mutate(unique_id   = str_extract(as.character(via), "\\d{7}")   
-         #,has_survey = TRUE    # intrduce a variable to marks rows that carry a survey
-  ) |>
-  filter(!is.na(unique_id))
+# Create separate column for numeric part of rider's Via ID
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(num_via = sub(pattern = ".*_", replacement = "", x = via)) |> 
+  ## Then, remove 10 rows/surveys all with the same via ID is "wilso_0"
+  dplyr::filter(num_via != "0") 
 
-#remove unwanted columns after adjustments
-ride_data <- ride_data %>%
-  select(-c(start_date_time, end_date_time, recorded_date_time, via))
+# Reorder/remove unwanted columns 
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::select(survey_date, start_time, end_date, end_time,
+                recorded_date, recorded_time, duration, num_via, 
+                dplyr::everything(), 
+                -c(start_date_time, end_date_time, recorded_date_time, via))
 
+# Convert from wide (all rows have Mon-Sat, regardless of actual survey day) 
+## --> long (one row each for the actual days)
+wellbeing_survey <- wellbeing_survey |> 
+  tidyr::pivot_longer(cols = Monday:Saturday, 
+                      names_to = "survey_day", 
+                      values_to = "wellbeing") |> 
+  ## Keep well-being responses from the appropriate survey day/question only
+  dplyr::filter(day == survey_day) |> 
+  ## Then remove survey_day, since it's now redundant for day 
+  dplyr::select(-survey_day)
 
-ride_data <- ride_data |>
-  relocate(survey_date, start_time, end_date, end_time,recorded_date, recorded_time, duration, unique_id)
-
-# convert columns day and week_group into factors
-ride_data <- ride_data |>
-  mutate(
-    day = factor(day,
-                 levels = c("Monday","Tuesday","Wednesday",
-                            "Thursday","Friday","Saturday")),
-    week_group = factor(week_group,
-                        levels = c("Apr 6-11","Apr 20-25","May 4-9","May 18-23"))
-  )
-
-head(ride_data)
+# Save cleaned wellbeing_survey data 
+wellbeing_survey |> 
+  write.csv("~/Documents/wilson_ride/data/qualtrics_wellbeing_survey_data.csv", 
+            row.names = FALSE)
