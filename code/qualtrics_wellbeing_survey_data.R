@@ -92,9 +92,7 @@ wellbeing_survey <- wellbeing_survey |>
 
 # Create separate column for numeric part of rider's Via ID
 wellbeing_survey <- wellbeing_survey |> 
-  dplyr::mutate(num_via = sub(pattern = ".*_", replacement = "", x = via)) |> 
-  ## Then, remove 10 rows/surveys all with the same via ID is "wilso_0"
-  dplyr::filter(num_via != "0") 
+  dplyr::mutate(num_via = sub(pattern = ".*_", replacement = "", x = via)) 
 
 # Reorder/remove unwanted columns 
 wellbeing_survey <- wellbeing_survey |> 
