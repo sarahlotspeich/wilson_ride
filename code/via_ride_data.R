@@ -72,4 +72,5 @@ ride_full <- ride_full |>
 
 # Save cleaned ride_full data 
 ride_full |> 
-  write.csv("~/Documents/wilson_ride/data/via_ride_data.csv", row.names = FALSE)
+  write.csv("~/Documents/wilson_ride/data/via_ride_data.csv", 
+            row.names = FALSE)
