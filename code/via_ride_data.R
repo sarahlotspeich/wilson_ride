@@ -62,7 +62,7 @@ ride_full <- ride_full |>
 # Arrange by rider ID and date/time and create indicator for first ride of the day 
 ride_full <- ride_full |> 
   dplyr::arrange(Rider_ID, creation_date, creation_time) |> ## arrange by rider, day, time
-  dplyr::group_by(Rider_ID, creation_date) |> ## group per rider, per day
+  dplyr::group_by(Rider_ID, creation_date, Booking_Method) |> ## group per rider, per day, per booking method
   dplyr::mutate(first_ride_of_day = dplyr::row_number() == 1) |> ## create indicator of first ride per rider, per day
   dplyr::ungroup() ## remove grouping
 
