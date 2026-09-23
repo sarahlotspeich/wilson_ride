@@ -12,3 +12,21 @@ data/qualtrics_wellbeing_survey_data.csv
 data/weekly_ridership_summary.csv
 
 data/all_weekly_ridership_summary.csv
+
+code/Exclusions_Report_files/libs/bootstrap/
+
+code/Exclusions_Report_files/libs/clipboard/
+
+code/Exclusions_Report_files/libs/quarto-html/
+
+code/Merging_Report_files/libs/quarto-html/
+
+code/Merging_Report_files/libs/clipboard/
+
+code/Merging_Report_files/libs/bootstrap/
+
+data/analytic_dataset.csv
+
+code/Exclusions_Report.html
+
+code/Merging_Report.html

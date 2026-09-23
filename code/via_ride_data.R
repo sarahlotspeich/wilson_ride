@@ -56,7 +56,8 @@ ride_full <- ride_full |>
     creation_date = lubridate::date(Request_Creation_Time),
     creation_time = hms::as_hms(Request_Creation_Time),
     study_week = paste("Study Week", floor(as.numeric(creation_date - lubridate::ymd("2026-03-30")) / 7) + 1), 
-    study_week = factor(x = study_week, levels = paste("Study Week", 1:8))
+    study_week = factor(x = study_week, levels = paste("Study Week", 1:8)), 
+    day = lubridate::wday(creation_date, label = TRUE, abbr = FALSE)
   ) 
 
 # Arrange by rider ID and date/time and create indicator for first ride of the day 

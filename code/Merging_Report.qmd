@@ -1,0 +1,21 @@
+---
+title: "Wilson Well-Being and Microtransit Analysis"
+subtitle: "Modeling Survey Nonresponse"
+author: "Ishara Wijayaratne & Sarah Lotspeich"
+format:
+  html:
+    toc: true
+    toc-location: left
+    toc-title: "Contents"
+    toc-depth: 3
+editor: visual
+---
+
+## Data 
+
+Read in the merged analytic dataset, which has already been cleaned.
+
+```{r}
+# Read in analytic dataset (survey-eligible ride requests + survey responses)
+all_rider_metrics <- read.csv("~/Documents/wilson_ride/data/analytic_dataset.csv")
+```

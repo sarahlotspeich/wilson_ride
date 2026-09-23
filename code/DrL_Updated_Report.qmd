@@ -1,0 +1,618 @@
+---
+title: "Wilson Well-Being and Microtransit Analysis"
+author: "Ishara Wijayaratne & Sarah Lotspeich"
+format:
+  html:
+    toc: true
+    toc-location: left
+    toc-title: "Contents"
+    toc-depth: 3
+editor: visual
+---
+
+```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
+library(gtsummary) ## for summary tables
+# library(ordinal) ## for mixed models 
+library(dplyr)
+library(purrr)
+library(tibble)
+library(gt)
+library(geepack) ## for ordinal GEE 
+# library(readxl)
+# library(dplyr)
+# library(tidyverse)
+# library(lubridate)
+# library(stringr)
+# library(lubridate) # used in function mutate()
+# library(gt) # to get a tabular format for the summary statistics
+# library(tibble)
+# 
+# #scatter plot matrix
+# library(ggplot2)
+# library(GGally)
+# library(patchwork)
+# 
+# #modeling
+# library(lme4)
+# library(sandwich)
+# library(lmtest)
+```
+
+## Via Ride Data (All Rides Requested During Study Period)
+
+```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
+# See code/via_ride_data.R for how these data are cleaned
+via_rides <- read.csv("~/Documents/wilson_ride/data/via_ride_data.csv")
+```
+
+## Qualtrics Well-Being Survey Data (All Surveys Started During Study Period)
+
+```{r}
+# See code/qualtrics_wellbeing_survey_data.R for how these data are cleaned
+wellbeing_survey <- read.csv("~/Documents/wilson_ride/data/qualtrics_wellbeing_survey_data.csv")
+
+# Make survey_date a date object 
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(survey_date = as.Date(survey_date))
+```
+
+## Additional Data Cleaning / Exclusions
+
+Starting out, we had n = `r nrow(wellbeing_survey) + 1` attempts at the well-being survey from the Qualtrics dataset and n = `r nrow(via_rides)` rides requested from the Via dataset. These sample sizes were slightly reduced for the actual analysis due to the following exclusions.
+
+#### Exclusion 1: Invalid Via/Rider IDs in the Qualtrics dataset (10 survey attempts removed)
+
+There were n = `r sum(wellbeing_survey$num_via == "0")` survey responses excluded because they seemed to have invalid Via IDs (all had `via = "wilso_0"`).
+
+```{r}
+# Exclude rows/survey attempts all with the same, seemingly invalid Via ID of "wilso_0"
+wellbeing_survey <- wellbeing_survey|> 
+  dplyr::filter(num_via != "0") 
+```
+
+#### Exclusion 2: Rider IDs that took the survey but had no rides in the Via dataset during the study period (56 riders, 64 survey responses removed)
+
+Technically, if these riders did not request any rides through Via during the study period, they should not have been eligible to complete the survey. Perhaps, it is possible that another rider sent them the link to the survey. *Keep in mind that this is actually a conservative exclusion, as we didn't require the rides to be on the same day as the survey. Simply that the survey respondents actually used the service at least once during the entire 8-week period.*
+
+```{r}
+# Count how many riders, survey attempts were by people who requested no rides
+no_rides <- setdiff(unique(wellbeing_survey$num_via), unique(via_rides$Rider_ID))
+length(no_rides)
+wellbeing_survey |> 
+  dplyr::filter(num_via %in% no_rides) |> 
+  nrow()
+
+# Exclude rows/survey attempts from rider IDs with no ride requests during the entire study period
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::filter(!(num_via %in% no_rides))
+```
+
+## Coding/Re-Coding Variables
+
+#### 1: The Likert scale for Saturday's well-being question was the reverse to all the other days, since 1 = never lonely (the best) and 7 = very often lonely (the worst). So, we had to reverse `wellbeing` when `day == "Saturday"` for consistency across all six days' well-being questions.
+
+```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(wellbeing = dplyr::if_else(condition = day == "Saturday", 
+                                           true = 8 - wellbeing, 
+                                           false = wellbeing))
+```
+
+### 2: From the ride request creation time / survey start time, we created categorical variables in both the Via and Qualtrics datasets for the `time_of_day`, equal to `"Morning"` if before 12:00pm, `"Afternoon"` if between 12:00-5:00pm, and `"Evening"` if after 5:00pm.
+
+```{r}
+# Add time_of_day variable to Qualtrics well-being surveys
+via_rides <- via_rides |> 
+  dplyr::mutate(
+    time_of_day = dplyr::case_when(
+      as.integer(substr(creation_time, 1, 2)) < 12 ~ "Morning",
+      as.integer(substr(creation_time, 1, 2)) < 18 ~ "Afternoon",
+      TRUE ~ "Evening"
+    ), 
+    time_of_day = factor(x = time_of_day, 
+                         levels = c("Morning", "Afternoon", "Evening"))
+  )
+table(via_rides$time_of_day)
+```
+
+### 3: Make trip purpose a more interpretable factor variable with readable level labels.
+
+```{r}
+# Convert trip_purpose from numeric --> factor 
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(trip_purpose = factor(x = trip_purpose, 
+                                      levels = c(1:7, 9:11, 8),
+                                      labels = c("Going to work/applying for jobs", 
+                                                 "Going to the grocery store", 
+                                                 "Going to a store (not grocery)", 
+                                                 "Going out to eat", 
+                                                 "Going to the doctor", 
+                                                 "Going to school",
+                                                 "Going to home", 
+                                                 "Running errands", 
+                                                 "Exercise", 
+                                                 "Visiting family/friends", 
+                                                 "Other")))
+```
+
+## 4: Make Likert scale well-being survey responses an ordered factor.
+
+```{r}
+# Convert trip_purpose from numeric --> factor 
+wellbeing_survey <- wellbeing_survey |> 
+  dplyr::mutate(wellbeing = factor(x = wellbeing, 
+                                   levels = 1:7))
+```
+
+## Merging Microtransit + Well-Being Survey Data
+
+During the survey weeks of the study (2, 4, 6, and 8), riders requesting a ride through the Via mobile app would receive an in-app pop-up message on their first ride of each day. If they clicked into the pop-up message, they would be shown the randomly chosen incentive and follow the on-screen messages to start the survey. There are three possible scenarios for each rider per day, in terms of their survey status.
+
+1.  They did not click the survey (survey not even started, incentive unknown).
+
+2.  They clicked the survey but did not finish it (survey started but incomplete, incentive known).
+
+3.  They clicked the survey and finished it (survey started and complete, incentive known).
+
+Essentially, two key decisions led to the subset of riders in group #3 who completed the survey (clicking/starting the survey and answering all questions).
+
+To capture these decisions later and account for missing well-being survey responses (via inverse probability weighting), we define an observational unit as a rider's first ride of the day for any days that they rode during the survey weeks.
+
+```{r}
+# Extract riders' first rides per day during the survey weeks from the Via dataset 
+first_rides <- via_rides |> 
+  dplyr::filter(
+    study_week %in% paste("Study Week", seq(2, 8, by = 2)), ## Subset to rides requested during survey weeks (2, 4, 6, 8)
+    first_ride_of_day, ## Subset to first rides per day 
+    Booking_Method == "Mobile Application" ## Subset to rides requested through mobile app
+    )
+```
+
+There were n = `r nrow(first_rides`) first ride requests per day across the survey weeks, made by `r length(unique(first_rides$Rider_ID))` unique riders. This excluded .
+
+Next, we calculated their past-week ridership from that date (detailed below), created indicators for whether they *(i) started* and *(ii) completed* the well-being survey, and merged in well-being data (if available). *Note: Rides requested during study weeks via agent or web application (rather than mobile application) did not have the survey pop-up and are not included in `first_rides` as they should not have been survey eligible. However, these rides could still count toward the past-week ridership calculated as follows.*
+
+The following table shows how many first rides of the day were booked not using the mobile application and thus were excluded from survey eligibility.
+
+```{r}
+via_rides |> 
+  dplyr::filter(first_ride_of_day) |> 
+  dplyr::group_by(Booking_Method, study_week) |> 
+  dplyr::summarize(num = dplyr::n()) |> 
+  dplyr::filter(Booking_Method != "Mobile Application", 
+                study_week %in% paste("Study Week", seq(2, 8, by = 2)))
+```
+
+### For people all ride requests, calculate microtransit use from the Via dataset, summarized in the 7 days prior to each ride request's `creation_date` by various potential metrics.
+
+Each ride request's creation date in the Via dataset (subset to study weeks, first ride requests per day) was compared to the corresponding rider's full ride request history in the Via dataset. For ride requests at least 1 day but not more than 7 days prior to the survey attempt date (i.e., within the last week), microtransit use was summarized in the following ways:
+
+1.  `weekly_rides_requested`: the count of *all* rides requested,
+
+2.  `weekly_rides_completed`: the count of rides *completed*,
+
+3.  `weekly_prop_rides_completed`: the proportion of rides requested that were actually completed,
+
+4.  `weekly_total_ride_duration`: the total time spent on rides (in minutes) across all rides completed,
+
+5.  `weekly_total_ride_distance`: the total distance traveled on rides (in miles) across all rides completed,
+
+6.  `weekly_mean_ride_duration`: the *average* time spent per ride (in minutes), and
+
+7.  `weekly_mean_ride_distance`: the *average* distance traveled per ride (in miles).
+
+```{r}
+# Keep only columns needed 
+via_rides_sub <- via_rides |> 
+  dplyr::select(Rider_ID, creation_date, Request_Status, Ride_Duration, Ride_Distance) |> 
+  dplyr::mutate(creation_date = as.Date(creation_date)) ## make creation_date a date 
+
+# Create many-to-many join of these riders' ride requests to themselves 
+all_rider_metrics <- first_rides |> 
+  dplyr::select(Rider_ID, creation_date, creation_time, Request_Creation_Time, 
+                Booking_Method, study_week, time_of_day, day) |> ## keep only identifier columns 
+  dplyr::rename(survey_date = creation_date, 
+                survey_time = creation_time, 
+                survey_time_of_day = time_of_day) |> ## rename to avoid confusion
+  dplyr::mutate(
+    survey_date = as.Date(survey_date), ## make survey_date a date 
+    week_before_survey = survey_date - 7) |>  ## create variable for 1 week prior
+  dplyr::left_join(y = via_rides_sub, 
+                   by = dplyr::join_by(
+                     Rider_ID == Rider_ID, ## Must match ID 
+                     survey_date > creation_date, ## and be before survey date 
+                     week_before_survey <= creation_date ## but no more than 7 days before 
+                   ),
+                   relationship = "many-to-many")
+
+# Calculate summaries of ridership within 7 days of survey attempt 
+all_rider_metrics <- all_rider_metrics |> 
+  ## group by ID, survey date, day (in case of multiple surveys on a given date)
+  dplyr::group_by(Rider_ID, survey_date, Request_Creation_Time, 
+                  Booking_Method, study_week, survey_time_of_day) |> 
+  dplyr::summarize(
+    weekly_rides_requested = sum(!is.na(creation_date)), 
+    weekly_rides_completed = sum(Request_Status == "Completed", na.rm = TRUE), 
+    weekly_prop_rides_completed = mean(Request_Status == "Completed", na.rm = TRUE), 
+    weekly_total_ride_duration = sum(Ride_Duration, na.rm = TRUE), 
+    weekly_total_ride_distance = sum(Ride_Distance, na.rm = TRUE), 
+    weekly_mean_ride_duration = mean(Ride_Duration, na.rm = TRUE), 
+    weekly_mean_ride_distance = mean(Ride_Distance, na.rm = TRUE)
+  ) 
+
+# If riders had no ride requests up to 7 days before, replace NaN metrics with 0s
+all_rider_metrics <- all_rider_metrics |> 
+  ## if no past-week ride requests --> assume all metrics = 0
+  dplyr::mutate(
+    dplyr::across(
+      c("weekly_prop_rides_completed", 
+        "weekly_mean_ride_duration", 
+        "weekly_mean_ride_distance"), 
+      ~ dplyr::coalesce(.x, 0)))
+```
+
+Then, we merged the well-being survey data (partial) into the weekly ridership metrics (full). For any survey attempts that did not have a matching row in `rider_metrics`, we assumed that the rider had requested no rides in the week prior, so all metrics were coalesced to be `0`.
+
+```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
+# Merge ridership metrics into well-being survey attempts
+all_rider_metrics <- all_rider_metrics |>
+  dplyr::left_join(y = wellbeing_survey |> 
+                     dplyr::select(-c(start_time, end_date, end_time, recorded_date, recorded_time,  -study_week)), 
+                   by = dplyr::join_by(
+                     Rider_ID == num_via, 
+                     survey_date == survey_date, 
+                     study_week == study_week)
+                   ) |>
+  ## if no ride requests --> assume all metrics = 0
+  dplyr::mutate(dplyr::across(starts_with("weekly"), ~ dplyr::coalesce(.x, 0)))
+all_rider_metrics |> 
+  write.csv("~/Documents/wilson_ride/data/all_weekly_ridership_summary.csv", 
+            row.names = FALSE)
+```
+
+## Summary Statistics and Exploratory Data Analysis
+
+Considering all riders during the study period, we compare the ride, incentive (where applicable), and ridership characteristics between those who did not start the well-being survey vs. started but did not complete it vs. completed it.
+
+```{r}
+# Make a side-by-side demographics table of riders who started and completed vs. started but didn't complete survey (per survey attempt)
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::mutate(trip_purpose = as.factor(trip_purpose), 
+                wellbeing = as.factor(wellbeing), 
+                survey_status = dplyr::case_when(
+                  is.na(progress) ~ "Not started", 
+                  progress < 100 ~ "Started but incomplete", 
+                  progress == 100 ~ "Complete"
+                ), 
+                survey_status = factor(x = survey_status, 
+                                       levels = c("Not started", 
+                                                  "Started but incomplete", 
+                                                  "Complete"))) 
+all_rider_metrics |>
+  tbl_summary(
+    include = c(study_week, trip_purpose, Booking_Method,
+                incentive, survey_time_of_day, day, wellbeing, 
+                weekly_rides_requested, weekly_rides_completed, 
+                weekly_prop_rides_completed, weekly_total_ride_duration, 
+                weekly_total_ride_distance, weekly_mean_ride_duration, 
+                weekly_mean_ride_distance),
+    by = survey_status, ## split table by whether they completed survey
+    missing = "always" ## list missing data separately
+  ) 
+```
+
+These data are presented at a survey attempt level, so potentially the same riders contribute multiple times to this table. Below, we describe the number of times each rider attempted and completed the survey (as a proportion of their rides during the study period).
+
+```{r}
+# Count proportion of survey attempts per rider across entire study period
+survey_status_summ <- all_rider_metrics |> 
+  dplyr::group_by(Rider_ID, survey_status) |> 
+  dplyr::summarize(num = dplyr::n()) |> 
+  dplyr::group_by(Rider_ID) |> 
+  dplyr::mutate(prop = num / sum(num)) 
+# Count number of riders 
+survey_status_summ |> 
+  dplyr::pull(Rider_ID) |> 
+  unique() |> 
+  length() ## n = 2,436
+# Count number of riders who never started a single survey 
+survey_status_summ |> 
+  dplyr::filter(survey_status == "Not started", 
+                prop == 1) |> 
+  dplyr::pull(Rider_ID) |> 
+  unique() |> 
+  length() ## n = 1604
+```
+
+We considered 7 different metrics for microtransit ridership, but suspected that they would be heavily correlated.
+
+```{r}
+# Define vector of microtransit column names 
+microtransit_cols <- c("weekly_rides_requested", "weekly_rides_completed", 
+                       "weekly_prop_rides_completed", "weekly_total_ride_duration",
+                       "weekly_total_ride_distance", "weekly_mean_ride_duration", 
+                       "weekly_mean_ride_distance")
+# Calculate correlation matrix 
+microtransit_cor <- cor(x = all_rider_metrics[, microtransit_cols], 
+                        use = "pairwise.complete.obs")
+# Plot it 
+ggcorrplot::ggcorrplot(microtransit_cor, hc.order = TRUE, type = "lower", lab = TRUE)
+```
+
+## 1. Logistic Regression Models
+
+We use two logistic regression models together to capture the conditional probability that a rider would (i) start the survey and (ii) complete it given that they started it. These conditional probabilities were then used to inversely weight the final proportional odds regression models for well-being, to account for potential differences between the subset of riders who completed the survey and those who did not.
+
+Since the same riders could have multiple rider requests throughout the study period, we considered various ways to account for suspected correlation within their survey statuses (didn't start/incomplete/complete) and well-being measures (where applicable). However,
+
+### 1.1 Model of Starting the Survey
+
+Let $\pi_{ij}$ denote the conditional probability that on ride request $i$ made by rider $j$, the survey gets at least started, given how many rides have been completed in the past week, what week it was in the study period, and the time of day when the ride was requested. Then, we model the following
+
+$$\begin{align*}
+\log\left(\frac{\pi_{ij}}{1-\pi_{ij}}\right) =& \beta_0 + \beta_1 \textrm{Weekly\_Rides\_Completed}_{ij} \\
+& + \beta_2 \textrm{study\_week4}_{ij} + \beta_3 \textrm{study\_week6}_{ij} + \beta_4 \textrm{study\_week8}_{ij} \\
+& + \beta_5 \textrm{survey\_time\_of\_dayAfternoon} + \beta_6 \textrm{survey\_time\_of\_dayEvening} \\
+& + \beta_7\textrm{started\_last\_survey}_{ij}.
+\end{align*}$$
+
+We originally considered using a mixed-effects model here, to account for correlation within a rider, but this would make the predictions $\hat{\pi}_{ij}$ too specific to them, essentially, when we want them to help us generalize to all riders with their same characteristics.
+
+Instead of adding a random effect, we incorporate rider's history through the indicator `started_last_survey`, which equals 1 if the rider clicked to start the last survey they were offered and 0 otherwise. Then, we fit a standard logistic regression model.
+
+```{r}
+# Define binary outcome of started vs. not started survey (incl. incomplete and complete)
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::mutate(started_survey = survey_status != "Not started")
+
+# Create the rider "history" indicator of starting previous survey offered 
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::arrange(Rider_ID, survey_date) |> 
+  dplyr::group_by(Rider_ID) |> 
+  dplyr::mutate(started_last_survey = dplyr::lag(x = started_survey, 
+                                                 n = 1, default = 0)) |> 
+  dplyr::ungroup()
+
+# Calculate number of ride requests eligible for surveys per person 
+all_rider_metrics |> 
+  dplyr::group_by(Rider_ID) |> 
+  dplyr::summarize(num_eligible = dplyr::n()) |> 
+  summary()
+
+# Model that binary outcome on ridership and time of day info 
+## Incentives, etc. would not be available 
+fit_start_by_day <- list()
+for (d in c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")) {
+  fit_start_by_day[[d]] <- glm(
+    started_survey ~ weekly_rides_completed + study_week + survey_time_of_day +
+      started_last_survey,
+    family = binomial,
+    data = all_rider_metrics, 
+    subset = day == d
+  )
+}
+
+# # Summarize fitted model
+# summary(fit_start)
+# confint(fit_start,  
+#         method = "Wald")
+# 
+# # Calculate predicted probability 
+# all_rider_metrics$prob_start <- predict(object = fit_start, 
+#                                         newdata = all_rider_metrics, 
+#                                         type = "response")
+# all_rider_metrics |> 
+#   ggplot(aes(x = prob_start, fill = started_survey)) + 
+#   geom_histogram()
+```
+
+### 1.2 Model of Completing the Survey Given That They Started It
+
+Let $\pi_{ij}$ denote the conditional probability that on ride request $i$ made by rider $j$, the survey gets completed, given that they started it *and* how many rides have been completed in the past week, what week it was in the study period, the time of day when the ride was requested, and randomly assigned incentive. Then, we model the following
+
+$$\begin{align*}
+\log\left(\frac{\tilde{\pi}_{ij}}{1-\tilde{\pi}_{ij}}\right) =& \tilde{\beta}_0 + \tilde{\beta}_1 \textrm{Weekly\_Rides\_Completed}_{ij} \\
+& + \tilde{\beta}_2 \textrm{study\_week4}_{ij} + \tilde{\beta}_3 \textrm{study\_week6}_{ij} + \tilde{\beta}_4 \textrm{study\_week8}_{ij} \\
+& + \tilde{\beta}_5 \textrm{survey\_time\_of\_dayAfternoon}_{ij} + \tilde{\beta}_6 \textrm{survey\_time\_of\_dayEvening}_{ij} \\
+& + \tilde{\beta}_7\textrm{Incentive1FreeRide}_{ij} + \tilde{\beta}_8\textrm{Incentive2FreeRides}_{ij} \\
+& + \tilde{\beta}_9\textrm{completed\_last\_survey}_{ij}.
+\end{align*}$$
+
+Again, we originally considered using a mixed-effects model here, to account for correlation within a rider, but this would make the predictions $\hat{\tilde{\pi}}_{ij}$ too specific to them, essentially, when we want them to help us generalize to all riders with their same characteristics.
+
+Instead of adding a random effect, we incorporate rider's history through the indicator `completed_last_survey`, which equals 1 if the rider completed the last survey they started and 0 otherwise. Then, we fit a standard logistic regression model.
+
+Note that while trip purpose would likely be helpful here, it was heavily missing for people who did not complete the survey as it was a later question.
+
+```{r}
+# Define binary outcome of started vs. not started survey (incl. incomplete and complete)
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::mutate(completed_survey = survey_status == "Complete", 
+                incentive = factor(x = incentive, 
+                                   levels = c("No Rides", "1 Free Ride", "2 Free Rides"))) 
+
+# Create subset dataframe of surveys that were started 
+started_surveys <- all_rider_metrics |> 
+  dplyr::filter(started_survey) ## subset to those at least clicking into/starting survey
+
+# Create the rider "history" indicator of completing previous survey started 
+started_surveys <- started_surveys |> 
+  dplyr::arrange(Rider_ID, survey_date) |> 
+  dplyr::group_by(Rider_ID) |> 
+  dplyr::mutate(completed_last_survey = dplyr::lag(x = completed_survey, 
+                                                   n = 1, default = 0)) |> 
+  dplyr::ungroup()
+
+# Calculate number of ride requests eligible for surveys per person 
+started_surveys |> 
+  dplyr::group_by(Rider_ID) |> 
+  dplyr::summarize(num_started = dplyr::n()) |> 
+  summary()
+
+# Model that binary outcome on ridership and time of day info 
+fit_complete_given_start <- glm(
+  completed_survey ~ weekly_rides_completed + study_week + survey_time_of_day +
+    incentive + completed_last_survey,
+  family = binomial,
+  data = started_surveys
+)
+
+# Summarize fitted model
+summary(fit_complete_given_start)
+confint(fit_complete_given_start, 
+        method = "Wald")
+
+# Calculate predicted probability of competion|started
+started_surveys$prob_complete_giv_started <- predict(object = fit_complete_given_start, 
+                                                     newdata = started_surveys, 
+                                                     type = "response")
+## and merge those predictions back into all riders' metrics 
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::left_join(started_surveys)
+started_surveys |> 
+  ggplot(aes(x = prob_complete_giv_started, fill = completed_survey)) + 
+  geom_histogram()
+```
+
+```{r}
+all_rider_metrics |>
+  dplyr::filter(started_survey) |>
+  dplyr::group_by(Rider_ID) |>
+  dplyr::summarise(
+    n = dplyr::n(),
+    n_completed = sum(completed_survey),
+    n_not_completed = sum(!completed_survey),
+    .groups = "drop"
+  ) |>
+  dplyr::count(
+    has_completed = n_completed > 0,
+    has_not_completed = n_not_completed > 0
+  )
+```
+
+## 1.3 Combining Models to Get Probability of Survey Completion
+
+```{r}
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::mutate(prob_complete = prob_complete_giv_started * prob_start)
+all_rider_metrics |> 
+  ggplot(aes(x = prob_complete, fill = completed_survey)) + 
+  geom_histogram()
+
+all_rider_metrics |> 
+  ggplot(aes(x = 1 / prob_complete, fill = completed_survey)) + 
+  geom_histogram()
+```
+
+## 1.4 Model of Well-Being and Microtransit Ridership
+
+### 1.3.1 Monday: Model of Well-Being and Microtransit Ridership
+
+```{r}
+# Subset to surveys from Mondays 
+monday_surveys <- all_rider_metrics |> 
+  dplyr::filter(day == "Monday")
+# Create empty list to hold fitted models 
+monday_fits <- list()
+for (micro in microtransit_cols) {
+  ## Fit model using micro for ridership
+  monday_fits[[micro]] <- fit <- ordgee(
+    formula = as.formula(paste0("ordered(wellbeing) ~", micro)),
+    id = Rider_ID,
+    data = monday_surveys,
+    weights = ipw,
+    corstr = "exchangeable"
+  )
+    
+    clmm(
+    formula = as.formula(paste0("wellbeing ~", micro, "+ (1 | Rider_ID)")),
+    data = monday_surveys)
+}
+
+# Check how many Monday surveys completed per rider
+table(table(monday_surveys$Rider_ID))
+
+# Extract coefficient tables from all models
+monday_results <- imap_dfr(
+  monday_fits,
+  \(fit, micro) {
+    summary(fit)$coefficients |>
+      as.data.frame() |>
+      rownames_to_column("term") |>
+      mutate(model = micro, .before = 1)
+  }
+)
+
+# Pretty table
+monday_results |>
+  gt(groupname_col = "model") |>
+  fmt_number(
+    columns = c(Estimate, `Std. Error`, `z value`),
+    decimals = 3
+  ) |>
+  fmt_number(
+    columns = `Pr(>|z|)`,
+    decimals = 4
+  ) |>
+  cols_label(
+    term = "Term",
+    Estimate = "Estimate",
+    `Std. Error` = "SE",
+    `z value` = "z",
+    `Pr(>|z|)` = "p"
+  ) |>
+  tab_header(
+    title = "Monday Wellbeing Models",
+    subtitle = "Cumulative link mixed models"
+  )
+```
+
+### 1.3.1 Tuesday: Model of Well-Being and Microtransit Ridership
+
+```{r}
+# Subset to surveys from Tuesdays 
+tuesday_surveys <- all_rider_metrics |> 
+  dplyr::filter(day == "Tuesday")
+# Create empty list to hold fitted models 
+tuesday_fits <- list()
+for (micro in microtransit_cols) {
+  ## Fit model using micro for ridership
+  tuesday_fits[[micro]] <- clmm(
+    formula = as.formula(paste0("wellbeing ~", micro, "+ (1 | Rider_ID)")),
+    data = tuesday_surveys)
+}
+
+# Extract coefficient tables from all models
+tuesday_results <- imap_dfr(
+  tuesday_fits,
+  \(fit, micro) {
+    summary(fit)$coefficients |>
+      as.data.frame() |>
+      rownames_to_column("term") |>
+      mutate(model = micro, .before = 1)
+  }
+)
+
+# Pretty table
+tuesday_results |>
+  gt(groupname_col = "model") |>
+  fmt_number(
+    columns = c(Estimate, `Std. Error`, `z value`),
+    decimals = 3
+  ) |>
+  fmt_number(
+    columns = `Pr(>|z|)`,
+    decimals = 4
+  ) |>
+  cols_label(
+    term = "Term",
+    Estimate = "Estimate",
+    `Std. Error` = "SE",
+    `z value` = "z",
+    `Pr(>|z|)` = "p"
+  ) |>
+  tab_header(
+    title = "Tuesday Wellbeing Models",
+    subtitle = "Cumulative link mixed models"
+  )
+```

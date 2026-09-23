@@ -45,7 +45,7 @@ via_rides <- read.csv("~/Documents/wilson_ride/data/via_ride_data.csv")
 wellbeing_survey <- read.csv("~/Documents/wilson_ride/data/qualtrics_wellbeing_survey_data.csv")
 ```
 
-## Additional Data Cleaning / Exclusions 
+## Additional Data Cleaning / Exclusions
 
 Starting out, we had n = `r nrow(wellbeing_survey) + 1` attempts at the well-being survey from the Qualtrics dataset and n = `r nrow(via_rides)` rides requested from the Via dataset. These sample sizes were slightly reduced for the actual analysis due to the following exclusions.
 
@@ -59,7 +59,7 @@ wellbeing_survey <- wellbeing_survey|>
   dplyr::filter(num_via != "0") 
 ```
 
-#### Exclusion 2: Rider IDs that took the survey but had no rides in the Via dataset during the study period (56 riders, 64 survey responses removed) 
+#### Exclusion 2: Rider IDs that took the survey but had no rides in the Via dataset during the study period (56 riders, 64 survey responses removed)
 
 Technically, if these riders did not request any rides through Via during the study period, they should not have been eligible to complete the survey. Perhaps, it is possible that another rider sent them the link to the survey. *Keep in mind that this is actually a conservative exclusion, as we didn't require the rides to be on the same day as the survey. Simply that the survey respondents actually used the service at least once during the entire 8-week period.*
 
@@ -78,7 +78,7 @@ wellbeing_survey <- wellbeing_survey |>
 
 ## Coding/Re-Coding Variables
 
-#### 1: The Likert scale for Saturday's well-being question was the reverse to all the other days, since 1 = never lonely (the best) and 7 = very often lonely (the worst). So, we had to reverse `wellbeing` when `day == "Saturday"` for consistency across all six days' well-being questions. 
+#### 1: The Likert scale for Saturday's well-being question was the reverse to all the other days, since 1 = never lonely (the best) and 7 = very often lonely (the worst). So, we had to reverse `wellbeing` when `day == "Saturday"` for consistency across all six days' well-being questions.
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
 wellbeing_survey <- wellbeing_survey |> 
@@ -87,7 +87,7 @@ wellbeing_survey <- wellbeing_survey |>
                                            false = wellbeing))
 ```
 
-### 2: From the ride request creation time / survey start time, we created categorical variables in both the Via and Qualtrics datasets for the `time_of_day`, equal to `"Morning"` if before 12:00pm, `"Afternoon"` if between 12:00-5:00pm, and `"Evening"` if after 5:00pm. 
+### 2: From the ride request creation time / survey start time, we created categorical variables in both the Via and Qualtrics datasets for the `time_of_day`, equal to `"Morning"` if before 12:00pm, `"Afternoon"` if between 12:00-5:00pm, and `"Evening"` if after 5:00pm.
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
 # Add time_of_day variable to Qualtrics well-being surveys
@@ -116,7 +116,7 @@ wellbeing_survey <- wellbeing_survey |>
 table(wellbeing_survey$time_of_day)
 ```
 
-### 3: For people at least attempting the well-being surveys, microtransit use from the Via dataset was summarized in the 7 days prior to each survey `start_date` by various potential metrics. 
+### 3: For people at least attempting the well-being surveys, microtransit use from the Via dataset was summarized in the 7 days prior to each survey `start_date` by various potential metrics.
 
 Each survey attempt's date in the Qualtrics dataset was compared to the corresponding rider's full ride request history in the Via dataset. For ride requests at least 1 day but not more than 7 days prior to the survey attempt date (i.e., within the last week), microtransit use was summarized in the following ways:
 
