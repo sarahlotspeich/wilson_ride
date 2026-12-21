@@ -339,12 +339,25 @@ microtransit_cols <- c("weekly_rides_requested", "weekly_rides_completed",
 # Calculate correlation matrix 
 microtransit_cor <- cor(x = all_rider_metrics[, microtransit_cols], 
                         use = "pairwise.complete.obs")
+# Change names 
+rownames(microtransit_cor) <- 
+  colnames(microtransit_cor) <- 
+  c("Rides Requested", "Rides Completed", "Total Duration", "Total Distance", 
+    "Mean Duration", "Mean Distance")
 # Plot it 
-ggcorrplot::ggcorrplot(microtransit_cor, hc.order = TRUE, type = "lower", lab = TRUE, 
-                       colors = c(plot_colors[1], "white", plot_colors[2]))
+cplot <- ggcorrplot::ggcorrplot(
+  corr = microtransit_cor, 
+  hc.order = TRUE, 
+  type = "lower", 
+  lab = TRUE, 
+  colors = c(plot_colors[1], "white", plot_colors[2])
+  )
+cplot
+ggsave(plot = cplot, filename = "~/Documents/wilson_ride/figures/corrplot.png", 
+       width = 7, height = 7, units = "in")
 ```
 
-## Logistic Regression Models for Survey Response 
+## Logistic Regression Models for Survey Response
 
 We use two logistic regression models together to capture the conditional probability that a rider would (i) start the survey and (ii) complete it given that they started it. These conditional probabilities were then used to inversely weight the final proportional odds regression models for well-being, to account for potential differences between the subset of riders who completed the survey and those who did not. Although the same riders could have multiple ride requests throughout the study period, we used cluster-robust standard errors with rider IDs as the clusters.
 
