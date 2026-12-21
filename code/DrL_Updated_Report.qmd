@@ -12,30 +12,33 @@ editor: visual
 
 ```{r, message=FALSE, warning=FALSE, comment=NA, echo=FALSE}
 library(gtsummary) ## for summary tables
-# library(ordinal) ## for mixed models 
 library(dplyr)
 library(purrr)
-library(tibble)
 library(gt)
-library(geepack) ## for ordinal GEE 
-# library(readxl)
-# library(dplyr)
-# library(tidyverse)
-# library(lubridate)
-# library(stringr)
-# library(lubridate) # used in function mutate()
-# library(gt) # to get a tabular format for the summary statistics
-# library(tibble)
-# 
-# #scatter plot matrix
-# library(ggplot2)
-# library(GGally)
-# library(patchwork)
-# 
-# #modeling
-# library(lme4)
-# library(sandwich)
-# library(lmtest)
+library(ggplot2)
+
+plot_colors = c(
+  "#787ff6",  # periwinkle
+  "#ffbd59",  # warm yellow
+  "#8bdddb",  # mint teal
+  "#ff8a7a",  # coral
+  "#7dd5f6",  # sky blue
+  "#ff99ff",  # soft pink
+  "#6fae8f",  # sage green
+  "#b07fe8",  # soft violet
+  "#f97b6e",  # tomato
+  "#ffd6a5",  # peach
+  "#a8e6a3",  # pale green
+  "#4db8c8",  # cerulean
+  "#f7a8c4",  # rose blush
+  "#c8a97e",  # warm sand
+  "#8fd4a8",  # sea foam
+  "#e8c06a",  # maize
+  "#a0c4f8",  # powder blue
+  "#d4a5d4",  # dusty lilac
+  "#e8826e",  # terracotta
+  "#7abfb0"   # seafoam teal
+)
 ```
 
 ## Via Ride Data (All Rides Requested During Study Period)
@@ -98,7 +101,7 @@ wellbeing_survey <- wellbeing_survey |>
                                            false = wellbeing))
 ```
 
-### 2: From the ride request creation time / survey start time, we created categorical variables in both the Via and Qualtrics datasets for the `time_of_day`, equal to `"Morning"` if before 12:00pm, `"Afternoon"` if between 12:00-5:00pm, and `"Evening"` if after 5:00pm.
+#### 2: From the ride request creation time / survey start time, we created categorical variables in both the Via and Qualtrics datasets for the `time_of_day`, equal to `"Morning"` if before 12:00pm, `"Afternoon"` if between 12:00-5:00pm, and `"Evening"` if after 5:00pm.
 
 ```{r}
 # Add time_of_day variable to Qualtrics well-being surveys
@@ -115,7 +118,7 @@ via_rides <- via_rides |>
 table(via_rides$time_of_day)
 ```
 
-### 3: Make trip purpose a more interpretable factor variable with readable level labels.
+#### 3: Make trip purpose a more interpretable factor variable with readable level labels.
 
 ```{r}
 # Convert trip_purpose from numeric --> factor 
@@ -135,7 +138,7 @@ wellbeing_survey <- wellbeing_survey |>
                                                  "Other")))
 ```
 
-## 4: Make Likert scale well-being survey responses an ordered factor.
+#### 4: Make Likert scale well-being survey responses an ordered factor.
 
 ```{r}
 # Convert trip_purpose from numeric --> factor 
@@ -166,9 +169,11 @@ first_rides <- via_rides |>
     first_ride_of_day, ## Subset to first rides per day 
     Booking_Method == "Mobile Application" ## Subset to rides requested through mobile app
     )
-```
 
-There were n = `r nrow(first_rides`) first ride requests per day across the survey weeks, made by `r length(unique(first_rides$Rider_ID))` unique riders. This excluded .
+# There were 
+nrow(first_rides) ## nrow(first_rides) first ride requests per day across the survey weeks, made by 
+length(unique(first_rides$Rider_ID)) ## unique riders. 
+```
 
 Next, we calculated their past-week ridership from that date (detailed below), created indicators for whether they *(i) started* and *(ii) completed* the well-being survey, and merged in well-being data (if available). *Note: Rides requested during study weeks via agent or web application (rather than mobile application) did not have the survey pop-up and are not included in `first_rides` as they should not have been survey eligible. However, these rides could still count toward the past-week ridership calculated as follows.*
 
@@ -234,10 +239,10 @@ all_rider_metrics <- all_rider_metrics |>
     weekly_rides_requested = sum(!is.na(creation_date)), 
     weekly_rides_completed = sum(Request_Status == "Completed", na.rm = TRUE), 
     weekly_prop_rides_completed = mean(Request_Status == "Completed", na.rm = TRUE), 
-    weekly_total_ride_duration = sum(Ride_Duration, na.rm = TRUE), 
-    weekly_total_ride_distance = sum(Ride_Distance, na.rm = TRUE), 
-    weekly_mean_ride_duration = mean(Ride_Duration, na.rm = TRUE), 
-    weekly_mean_ride_distance = mean(Ride_Distance, na.rm = TRUE)
+    weekly_total_ride_duration = sum(Ride_Duration, na.rm = TRUE) / 15, ### (per 15 mins) 
+    weekly_total_ride_distance = sum(Ride_Distance, na.rm = TRUE) / 5, ### (per 5 miles) 
+    weekly_mean_ride_duration = mean(Ride_Duration, na.rm = TRUE) / 15, ### (per 15 mins) 
+    weekly_mean_ride_distance = mean(Ride_Distance, na.rm = TRUE) / 5 ### (per 5 miles)
   ) 
 
 # If riders had no ride requests up to 7 days before, replace NaN metrics with 0s
@@ -303,7 +308,7 @@ all_rider_metrics |>
 
 These data are presented at a survey attempt level, so potentially the same riders contribute multiple times to this table. Below, we describe the number of times each rider attempted and completed the survey (as a proportion of their rides during the study period).
 
-```{r}
+```{r, message = FALSE, warning = FALSE}
 # Count proportion of survey attempts per rider across entire study period
 survey_status_summ <- all_rider_metrics |> 
   dplyr::group_by(Rider_ID, survey_status) |> 
@@ -324,28 +329,26 @@ survey_status_summ |>
   length() ## n = 1604
 ```
 
-We considered 7 different metrics for microtransit ridership, but suspected that they would be heavily correlated.
+We considered **6 different metrics for microtransit ridership in the past week**, but suspected that they would be heavily correlated.
 
 ```{r}
 # Define vector of microtransit column names 
 microtransit_cols <- c("weekly_rides_requested", "weekly_rides_completed", 
-                       "weekly_prop_rides_completed", "weekly_total_ride_duration",
-                       "weekly_total_ride_distance", "weekly_mean_ride_duration", 
-                       "weekly_mean_ride_distance")
+                       "weekly_total_ride_duration", "weekly_total_ride_distance",
+                       "weekly_mean_ride_duration", "weekly_mean_ride_distance")
 # Calculate correlation matrix 
 microtransit_cor <- cor(x = all_rider_metrics[, microtransit_cols], 
                         use = "pairwise.complete.obs")
 # Plot it 
-ggcorrplot::ggcorrplot(microtransit_cor, hc.order = TRUE, type = "lower", lab = TRUE)
+ggcorrplot::ggcorrplot(microtransit_cor, hc.order = TRUE, type = "lower", lab = TRUE, 
+                       colors = c(plot_colors[1], "white", plot_colors[2]))
 ```
 
-## 1. Logistic Regression Models
+## Logistic Regression Models for Survey Response 
 
-We use two logistic regression models together to capture the conditional probability that a rider would (i) start the survey and (ii) complete it given that they started it. These conditional probabilities were then used to inversely weight the final proportional odds regression models for well-being, to account for potential differences between the subset of riders who completed the survey and those who did not.
+We use two logistic regression models together to capture the conditional probability that a rider would (i) start the survey and (ii) complete it given that they started it. These conditional probabilities were then used to inversely weight the final proportional odds regression models for well-being, to account for potential differences between the subset of riders who completed the survey and those who did not. Although the same riders could have multiple ride requests throughout the study period, we used cluster-robust standard errors with rider IDs as the clusters.
 
-Since the same riders could have multiple rider requests throughout the study period, we considered various ways to account for suspected correlation within their survey statuses (didn't start/incomplete/complete) and well-being measures (where applicable). However,
-
-### 1.1 Model of Starting the Survey
+### Model of Starting the Survey
 
 Let $\pi_{ij}$ denote the conditional probability that on ride request $i$ made by rider $j$, the survey gets at least started, given how many rides have been completed in the past week, what week it was in the study period, and the time of day when the ride was requested. Then, we model the following
 
@@ -360,10 +363,20 @@ We originally considered using a mixed-effects model here, to account for correl
 
 Instead of adding a random effect, we incorporate rider's history through the indicator `started_last_survey`, which equals 1 if the rider clicked to start the last survey they were offered and 0 otherwise. Then, we fit a standard logistic regression model.
 
-```{r}
+```{r, warning = FALSE}
 # Define binary outcome of started vs. not started survey (incl. incomplete and complete)
 all_rider_metrics <- all_rider_metrics |> 
   dplyr::mutate(started_survey = survey_status != "Not started")
+
+## People who didn't take survey are missing day of the week 
+dates_days <- all_rider_metrics |> 
+  dplyr::ungroup() |> 
+  dplyr::filter(!is.na(day)) |> 
+  dplyr::select(survey_date, day) |> 
+  unique()
+all_rider_metrics <- all_rider_metrics |> 
+  dplyr::select(-day) |> 
+  dplyr::left_join(dates_days)
 
 # Create the rider "history" indicator of starting previous survey offered 
 all_rider_metrics <- all_rider_metrics |> 
@@ -382,31 +395,123 @@ all_rider_metrics |>
 # Model that binary outcome on ridership and time of day info 
 ## Incentives, etc. would not be available 
 fit_start_by_day <- list()
+coeff_start_by_day <- data.frame()
 for (d in c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")) {
-  fit_start_by_day[[d]] <- glm(
-    started_survey ~ weekly_rides_completed + study_week + survey_time_of_day +
-      started_last_survey,
-    family = binomial,
-    data = all_rider_metrics, 
-    subset = day == d
+  ## Prepare for cluster-robust analyses
+  des <- survey::svydesign(
+    ids = ~Rider_ID,
+    weights = ~1,
+    data = dplyr::filter(.data = all_rider_metrics, day == d)
   )
+  ## Fit model
+  fit <- survey::svyglm(
+    formula = started_survey ~ weekly_rides_completed + study_week + survey_time_of_day +
+      started_last_survey, 
+    design = des, 
+    family = binomial(link = "logit")
+    )
+  ## And save output to list
+  fit_start_by_day[[d]] <- fit
+  coeff_start_by_day <- coeff_start_by_day |> 
+    dplyr::bind_rows(
+      data.frame(cbind(day = d, 
+                       coeff = rownames(coefficients(summary(fit))), 
+                       coefficients(summary(fit))), 
+                 row.names = NULL)
+    )
 }
 
-# # Summarize fitted model
-# summary(fit_start)
-# confint(fit_start,  
-#         method = "Wald")
-# 
-# # Calculate predicted probability 
-# all_rider_metrics$prob_start <- predict(object = fit_start, 
-#                                         newdata = all_rider_metrics, 
-#                                         type = "response")
-# all_rider_metrics |> 
-#   ggplot(aes(x = prob_start, fill = started_survey)) + 
-#   geom_histogram()
+# Summarize all days' models by coefficients (95% confidence intervals)
+colnames(coeff_start_by_day)[4:6] <- c("se", "z", "pval")
+coeff_start_by_day[, 3:6] <- apply(X = coeff_start_by_day[, 3:6], MARGIN = 2, FUN = as.numeric)
+coeff_start_by_day <- coeff_start_by_day |> 
+  dplyr::mutate(
+    day = factor(x = day, 
+                 levels = c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")), 
+    lb = Estimate - 1.96 * se, 
+    ub = Estimate + 1.96 * se, 
+    ref = dplyr::if_else(coeff == "(Intercept)", NA, 1), 
+    coeff = factor(x = coeff, 
+                   levels = c("(Intercept)", "survey_time_of_dayAfternoon", "survey_time_of_dayEvening", "study_weekStudy Week 4", "study_weekStudy Week 6",      "study_weekStudy Week 8", "weekly_rides_completed", "started_last_surveyTRUE"), 
+                   labels = c("Baseline Odds", "Afternoon Survey", "Evening Survey", "Study Week 4", "Study Week 6", "Study Week 8", "Weekly Rides", "Started Last Survey"))
+  )
+coeff_start_by_day |> 
+  write.csv("~/Documents/wilson_ride/results/ipw_models_survey_start_by_day.csv", 
+            row.names = FALSE)
+plot_coeff_by_day <- coeff_start_by_day |> 
+  ggplot(aes(x = coeff, y = exp(Estimate), color = day)) + 
+  geom_hline(aes(yintercept = ref), linetype = "dashed", color = "lightgray") + 
+  geom_point(position = position_dodge(width = 1)) + 
+  geom_segment(aes(y = exp(lb), yend = exp(ub)), 
+               position = position_dodge(width = 1)) + 
+  theme_minimal(16) + 
+  facet_wrap(~coeff, scales = "free") + 
+  theme(strip.text = element_blank(), 
+        legend.position = c(0.83, 0.1), 
+        title = element_text(face = "bold")) + 
+  scale_color_manual(values = plot_colors, 
+                     guide = guide_legend(ncol = 2), 
+                     name = "Day of Week:") + 
+  labs(x = "Coefficient", y = "Odds Ratio (95% Confidence Interval)")
+plot_coeff_by_day
+ggsave(filename = "~/Documents/wilson_ride/figures/plot_coeff_by_day.png", plot = plot_coeff_by_day, width = 9, height = 5, units = "in", device = "png")
 ```
 
-### 1.2 Model of Completing the Survey Given That They Started It
+```{r, echo = FALSE}
+or_est <- function(coeff, d, c) {
+  coeff_start_by_day |> 
+    dplyr::filter(day == d, coeff == c) |> 
+    dplyr::pull(Estimate) |> 
+    exp() |> 
+    round(digits = 3)
+}
+
+or_lb <- function(coeff, d, c) {
+  coeff_start_by_day |> 
+    dplyr::filter(day == d, coeff == c) |> 
+    dplyr::pull(lb) |> 
+    exp() |> 
+    round(digits = 3)
+}
+
+or_ub <- function(coeff, d, c) {
+  coeff_start_by_day |> 
+    dplyr::filter(day == d, coeff == c) |> 
+    dplyr::pull(ub) |> 
+    exp() |> 
+    round(digits = 3)
+}
+```
+
+- In this model, the baseline odds of starting the survey apply to riders (i) in the morning, (ii) during Study Week 2, (iii) who took zero rides in the past week, and (iv) did not start the last survey they were offered. Odds of starting the survey for riders in this baseline group were highest on Wednesday (`{r} or_est(coeff = coeff_start_by_day, d = "Wednesday", c = "Baseline Odds")`), followed by Tuesday (`{r} or_est(coeff = coeff_start_by_day, d = "Tuesday", c = "Baseline Odds")`) and Friday (`{r} or_est(coeff = coeff_start_by_day, d = "Friday", c = "Baseline Odds")`).
+
+- On Mondays, afternoon surveys had higher odds of being started than morning surveys (OR = `{r} or_est(coeff = coeff_start_by_day, d = "Monday", c = "Afternoon Survey")`, 95% CI: `{r} or_lb(coeff = coeff_start_by_day, d = "Monday", c = "Afternoon Survey")`, `{r} or_ub(coeff = coeff_start_by_day, d = "Monday", c = "Afternoon Survey")`), conditioning on everything else; on all other days there was not really a difference between afternoon and morning.
+
+- On Tuesdays, evening surveys had much higher odds of being started than morning surveys (OR = `{r} or_est(coeff = coeff_start_by_day, d = "Tuesday", c = "Evening Survey")`, 95% CI: `{r} coeff_start_by_day |> dplyr::filter(day == "Tuesday", coeff == "Evening Survey") |> dplyr::pull(lb) |> exp() |> round(digits = 3)`, `{r} coeff_start_by_day |> dplyr::filter(day == "Tuesday", coeff == "Evening Survey") |> dplyr::pull(ub) |> exp() |> round(digits = 3)`), holding all other factors constant; there was not really a distinction between evening and morning surveys on all other days.
+
+- Interestingly, odds of starting the survey decreased after Study Week 2 for Tuesdays (OR = `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day == "Tuesday") |> dplyr::pull(Estimate) |> exp() |> min() |> round(digits = 3)` - `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day == "Tuesday") |> dplyr::pull(Estimate) |> exp() |> max() |> round(digits = 3)`), Wednesdays (OR = `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day == "Wednesday") |> dplyr::pull(Estimate) |> exp() |> min() |> round(digits = 3)` - `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day == "Wednesday") |> dplyr::pull(Estimate) |> exp() |> max() |> round(digits = 3)`), and Fridays (OR = `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day == "Friday") |> dplyr::pull(Estimate) |> exp() |> min() |> round(digits = 3)` - `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day == "Friday") |> dplyr::pull(Estimate) |> exp() |> max() |> round(digits = 3)`), with all their 95% CIs excluding one. However, on the other days they were relatively stable throughout the study period (OR = `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day != "Monday", day != "Tuesday", day != "Friday") |> dplyr::pull(Estimate) |> exp() |> min() |> round(digits = 3)` - `{r} coeff_start_by_day |> dplyr::filter(grepl("Study Week", coeff), day != "Monday", day != "Tuesday", day != "Friday") |> dplyr::pull(Estimate) |> exp() |> max() |> round(digits = 3)`, all 95% CIs contained one).
+
+- People with more rides in the past week had higher odds of starting the Monday surveys (OR = `{r} or_est(coeff = coeff_start_by_day, d = "Monday", c = "Weekly Rides")`, 95% CI: `{r} or_lb(coeff = coeff_start_by_day, d = "Monday", c = "Weekly Rides")`, `{r} or_ub(coeff = coeff_start_by_day, d = "Monday", c = "Weekly Rides")`), similar odds of starting the Tuesdays ones (OR = `{r} or_est(coeff = coeff_start_by_day, d = "Tuesday", c = "Weekly Rides")`, 95% CI: `{r} or_lb(coeff = coeff_start_by_day, d = "Tuesday", c = "Weekly Rides")`, `{r} or_ub(coeff = coeff_start_by_day, d = "Tuesday", c = "Weekly Rides")`), and lower odds of starting those on Wednesdays or later (OR = `{r} coeff_start_by_day |> dplyr::filter(coeff == "Weekly Rides", day != "Monday", day != "Tuesday") |> dplyr::pull(Estimate) |> exp() |> min() |> round(digits = 3)` - `{r} coeff_start_by_day |> dplyr::filter(coeff == "Weekly Rides", day != "Monday", day != "Tuesday") |> dplyr::pull(Estimate) |> exp() |> max() |> round(digits = 3)`; all 95% CI excluded one).
+
+- Far and above, the most notable predictor of whether a rider will start a survey was whether they started the last one they were offered, and this was evident across all six days of the week (OR = `{r} coeff_start_by_day |> dplyr::filter(coeff == "Started Last Survey") |> dplyr::pull(Estimate) |> exp() |> min() |> round(digits = 3)` - `{r} coeff_start_by_day |> dplyr::filter(coeff == "Started Last Survey") |> dplyr::pull(Estimate) |> exp() |> max() |> round(digits = 3)`; all 95% CI were bounded away from one).
+
+```{r}
+# Calculate predicted probability of starting survey from day-specific models
+for (d in c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")) {
+  d_data <- all_rider_metrics |> 
+    dplyr::filter(day == d)
+  d_data$prob_start <- as.numeric(
+    predict(object = fit_start_by_day[[d]],
+            newdata = d_data,
+            type = "response")
+  )
+  all_rider_metrics <- all_rider_metrics |> 
+    dplyr::filter(day != d) |> 
+    dplyr::bind_rows(d_data)
+}
+```
+
+### Model of Completing the Survey Given That They Started It
 
 Let $\pi_{ij}$ denote the conditional probability that on ride request $i$ made by rider $j$, the survey gets completed, given that they started it *and* how many rides have been completed in the past week, what week it was in the study period, the time of day when the ride was requested, and randomly assigned incentive. Then, we model the following
 
@@ -446,32 +551,126 @@ started_surveys <- started_surveys |>
 # Calculate number of ride requests eligible for surveys per person 
 started_surveys |> 
   dplyr::group_by(Rider_ID) |> 
-  dplyr::summarize(num_started = dplyr::n()) |> 
+  dplyr::summarize(num_started = sum(started_survey), 
+                   num_completed = sum(survey_status == "Complete")) |> 
+  dplyr::mutate(
+    prop_completed = num_completed/num_started
+  ) |> 
   summary()
 
+# Create combined started x completed last survey factor 
+started_surveys <- started_surveys |> 
+  dplyr::mutate(
+    last_survey = dplyr::case_when(
+      !started_last_survey ~ "Not Started",
+      started_last_survey & !completed_last_survey ~ "Started but Incomplete",
+      started_last_survey & completed_last_survey ~ "Started and Complete",
+    )
+  )
+table(started_surveys$last_survey)
+
 # Model that binary outcome on ridership and time of day info 
-fit_complete_given_start <- glm(
-  completed_survey ~ weekly_rides_completed + study_week + survey_time_of_day +
-    incentive + completed_last_survey,
-  family = binomial,
-  data = started_surveys
-)
+## Incentives, etc. would not be available 
+fit_complete_given_start_by_day <- list()
+coeff_complete_given_start_by_day <- data.frame()
+for (d in c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")) {
+  temp <- started_surveys |> 
+    dplyr::filter(day == d) |> 
+    dplyr::mutate(
+      survey_time_of_day = dplyr::if_else(survey_time_of_day == "Morning", survey_time_of_day, "Afternoon or Evening"), 
+      survey_time_of_day = factor(x = survey_time_of_day, 
+                                  levels = c("Morning", "Afternoon or Evening")), 
+      study_week = dplyr::if_else(condition = study_week == "Study Week 8", 
+                                  true = "Study Week 6", 
+                                  false = study_week),
+      incentive = factor(x = incentive, 
+                         levels = c("No Rides", "1 Free Ride", "2 Free Rides"))
+    )
+  if (d == "Tuesday" || d == "Wednesday" || d == "Thursday" || d == "Friday") {
+     if (d == "Tuesday") {
+       temp <- temp |> 
+         ### Combine categories due to small/empty cells
+         dplyr::mutate(
+           incentive = dplyr::if_else(incentive == "No Rides", incentive, "1 Free Ride"), 
+           incentive = factor(x = incentive, 
+                              levels = c("No Rides", "1 Free Ride", "2 Free Rides"))
+           )
+     } else if (d == "Thursday") {
+       temp <- temp |> 
+         ### Combine categories due to small/empty cells
+         dplyr::mutate(
+           last_survey = dplyr::if_else(condition = last_survey == "Started but Incomplete", 
+                                        true = "Started and Complete", 
+                                        false = last_survey)
+         )
+     }
+  } 
+  
+  ## Prepare for cluster-robust analyses
+  des <- survey::svydesign(
+    ids = ~Rider_ID,
+    weights = ~1,
+    data = temp
+  )
+  ## Fit model
+  fit <- survey::svyglm(
+    formula = completed_survey ~ weekly_rides_completed + study_week + survey_time_of_day +
+      incentive + completed_last_survey,
+    design = des, 
+    family = binomial(link = "logit")
+  )
+  ## Save output to list
+  fit_complete_given_start_by_day[[d]] <- fit
+  coeff_complete_given_start_by_day <- coeff_complete_given_start_by_day |> 
+    dplyr::bind_rows(
+      data.frame(cbind(day = d, 
+                       coeff = rownames(coefficients(summary(fit))), 
+                       coefficients(summary(fit))), 
+                 row.names = NULL)
+    )
+}
 
-# Summarize fitted model
-summary(fit_complete_given_start)
-confint(fit_complete_given_start, 
-        method = "Wald")
-
-# Calculate predicted probability of competion|started
-started_surveys$prob_complete_giv_started <- predict(object = fit_complete_given_start, 
-                                                     newdata = started_surveys, 
-                                                     type = "response")
-## and merge those predictions back into all riders' metrics 
-all_rider_metrics <- all_rider_metrics |> 
-  dplyr::left_join(started_surveys)
-started_surveys |> 
-  ggplot(aes(x = prob_complete_giv_started, fill = completed_survey)) + 
-  geom_histogram()
+# Summarize all days' models by coefficients (95% confidence intervals)
+colnames(coeff_complete_given_start_by_day)[4:6] <- c("se", "z", "pval")
+coeff_complete_given_start_by_day[, 3:6] <- apply(X = coeff_complete_given_start_by_day[, 3:6], MARGIN = 2, FUN = as.numeric)
+coeff_complete_given_start_by_day <- coeff_complete_given_start_by_day |> 
+  dplyr::bind_rows(
+    data.frame(day = "Tuesday", coeff = "incentive2 Free Rides", Estimate = 0)
+  ) |>   
+  dplyr::mutate(
+    day = factor(x = day, 
+                 levels = c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")), 
+    lb = Estimate - 1.96 * se, 
+    ub = Estimate + 1.96 * se, 
+    ref = dplyr::if_else(coeff == "(Intercept)", NA, 1), 
+    coeff = factor(x = coeff, 
+                   levels = c("(Intercept)", "weekly_rides_completed", "completed_last_surveyTRUE", "survey_time_of_dayAfternoon or Evening", 
+                              "study_weekStudy Week 4", "study_weekStudy Week 6", "study_weekStudy Week 8", 
+                              "incentive1 Free Ride", "incentive2 Free Rides"), 
+                   labels = c("Baseline Odds", "Weekly Rides", "Completed Last Survey", "Afternoon or Evening Survey",
+                              "Study Week 4", "Study Week 6 or 8", "Study Week 8", 
+                              "1 Free Ride", "2 Free Rides"))
+  ) 
+coeff_complete_given_start_by_day |> 
+  write.csv("~/Documents/wilson_ride/results/ipw_models_survey_complete_given_start_by_day.csv", 
+            row.names = FALSE)
+plot_coeff_by_day2 <- coeff_complete_given_start_by_day |> 
+  ggplot(aes(x = coeff, y = exp(Estimate), color = day)) + 
+  geom_hline(aes(yintercept = ref), linetype = "dashed", color = "lightgray") + 
+  geom_point(position = position_dodge(width = 1)) + 
+  geom_segment(aes(y = exp(lb), yend = exp(ub)), 
+               position = position_dodge(width = 1)) + 
+  theme_minimal(16) + 
+  facet_wrap(~coeff, scales = "free") + 
+  theme(strip.text = element_blank(), 
+        legend.position = c(0.83, 0.1), 
+        title = element_text(face = "bold")) + 
+  scale_color_manual(values = plot_colors, 
+                     guide = guide_legend(ncol = 2), 
+                     name = "Day of Week:") + 
+  labs(x = "Coefficient", y = "Odds Ratio (95% Confidence Interval)")
+plot_coeff_by_day2
+ggsave(filename = "~/Documents/wilson_ride/figures/plot_coeff_compl_by_day.png", plot = plot_coeff_by_day2, width = 9, height = 5, units = "in", device = "png")
 ```
 
 ```{r}
@@ -490,129 +689,251 @@ all_rider_metrics |>
   )
 ```
 
-## 1.3 Combining Models to Get Probability of Survey Completion
-
 ```{r}
+# Calculate predicted probability of starting survey from day-specific models
+for (d in c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")) {
+  temp <- started_surveys |> 
+    dplyr::filter(day == d) |> 
+    dplyr::mutate(
+      survey_time_of_day = dplyr::if_else(survey_time_of_day == "Morning", survey_time_of_day, "Afternoon or Evening"), 
+      survey_time_of_day = factor(x = survey_time_of_day, 
+                                  levels = c("Morning", "Afternoon or Evening")), 
+      study_week = dplyr::if_else(condition = study_week == "Study Week 8", 
+                                  true = "Study Week 6", 
+                                  false = study_week),
+      incentive = factor(x = incentive, 
+                         levels = c("No Rides", "1 Free Ride", "2 Free Rides"))
+    )
+  if (d == "Tuesday" || d == "Wednesday" || d == "Thursday" || d == "Friday") {
+    if (d == "Tuesday") {
+      temp <- temp |> 
+        ### Combine categories due to small/empty cells
+        dplyr::mutate(
+          incentive = dplyr::if_else(incentive == "No Rides", incentive, "1 Free Ride"), 
+          incentive = factor(x = incentive, 
+                             levels = c("No Rides", "1 Free Ride", "2 Free Rides"))
+        )
+    } else if (d == "Thursday") {
+      temp <- temp |> 
+        ### Combine categories due to small/empty cells
+        dplyr::mutate(
+          last_survey = dplyr::if_else(condition = last_survey == "Started but Incomplete", 
+                                       true = "Started and Complete", 
+                                       false = last_survey)
+        )
+    }
+  } 
+  temp$prob_complete_given_start <- as.numeric(
+    predict(
+      object = fit_complete_given_start_by_day[[d]],
+      newdata = temp,
+      type = "response"
+      )
+  )
+  started_surveys <- started_surveys |> 
+    dplyr::filter(day != d) |> 
+    dplyr::bind_rows(temp)
+}
+
+started_surveys |>
+  ggplot(aes(x = prob_complete_given_start, fill = completed_survey)) +
+  geom_histogram()
+
+## and merge those predictions back into all riders' metrics 
 all_rider_metrics <- all_rider_metrics |> 
-  dplyr::mutate(prob_complete = prob_complete_giv_started * prob_start)
-all_rider_metrics |> 
-  ggplot(aes(x = prob_complete, fill = completed_survey)) + 
-  geom_histogram()
-
-all_rider_metrics |> 
-  ggplot(aes(x = 1 / prob_complete, fill = completed_survey)) + 
-  geom_histogram()
-```
-
-## 1.4 Model of Well-Being and Microtransit Ridership
-
-### 1.3.1 Monday: Model of Well-Being and Microtransit Ridership
-
-```{r}
-# Subset to surveys from Mondays 
-monday_surveys <- all_rider_metrics |> 
-  dplyr::filter(day == "Monday")
-# Create empty list to hold fitted models 
-monday_fits <- list()
-for (micro in microtransit_cols) {
-  ## Fit model using micro for ridership
-  monday_fits[[micro]] <- fit <- ordgee(
-    formula = as.formula(paste0("ordered(wellbeing) ~", micro)),
-    id = Rider_ID,
-    data = monday_surveys,
-    weights = ipw,
-    corstr = "exchangeable"
-  )
-    
-    clmm(
-    formula = as.formula(paste0("wellbeing ~", micro, "+ (1 | Rider_ID)")),
-    data = monday_surveys)
-}
-
-# Check how many Monday surveys completed per rider
-table(table(monday_surveys$Rider_ID))
-
-# Extract coefficient tables from all models
-monday_results <- imap_dfr(
-  monday_fits,
-  \(fit, micro) {
-    summary(fit)$coefficients |>
-      as.data.frame() |>
-      rownames_to_column("term") |>
-      mutate(model = micro, .before = 1)
-  }
-)
-
-# Pretty table
-monday_results |>
-  gt(groupname_col = "model") |>
-  fmt_number(
-    columns = c(Estimate, `Std. Error`, `z value`),
-    decimals = 3
-  ) |>
-  fmt_number(
-    columns = `Pr(>|z|)`,
-    decimals = 4
-  ) |>
-  cols_label(
-    term = "Term",
-    Estimate = "Estimate",
-    `Std. Error` = "SE",
-    `z value` = "z",
-    `Pr(>|z|)` = "p"
-  ) |>
-  tab_header(
-    title = "Monday Wellbeing Models",
-    subtitle = "Cumulative link mixed models"
+  dplyr::filter(!started_survey) |> 
+  dplyr::bind_rows(started_surveys) |> 
+  dplyr::arrange(Rider_ID, survey_date) |> 
+  dplyr::mutate(
+    prob_complete = prob_start * prob_complete_given_start,
+    ipw = 1 / prob_complete
   )
 ```
 
-### 1.3.1 Tuesday: Model of Well-Being and Microtransit Ridership
+## Ordinal Models of Self-Reported Well-Being and Microtransit Ridership
+
+To paraphrase: *We fitted marginal proportional odds regression models to evaluate the association between microtransit utilization and self-reported well-being. To account for potential selection bias due to survey nonresponse, completed surveys were weighted by the inverse of their estimated probability of completion. Standard errors were calculated using a cluster-robust sandwich variance estimator to account for dependence among repeated survey responses from the same rider. Models were fitted using the `svyolr()` function in the R package `survey`.*
 
 ```{r}
-# Subset to surveys from Tuesdays 
-tuesday_surveys <- all_rider_metrics |> 
-  dplyr::filter(day == "Tuesday")
-# Create empty list to hold fitted models 
-tuesday_fits <- list()
-for (micro in microtransit_cols) {
-  ## Fit model using micro for ridership
-  tuesday_fits[[micro]] <- clmm(
-    formula = as.formula(paste0("wellbeing ~", micro, "+ (1 | Rider_ID)")),
-    data = tuesday_surveys)
+run_daily_models <- function(d) {
+  # Subset to surveys from "day" 
+  d_surveys <- all_rider_metrics |> 
+    dplyr::filter(day == d, completed_survey) |> 
+    ## Center microtransit variables at means for intercept interpretability 
+    dplyr::mutate(
+      dplyr::across(
+        .cols = all_of(microtransit_cols),
+        .fn = ~ .x - mean(.x, na.rm = TRUE), 
+        .names = "{.col}_rsc"
+      )
+    )
+  
+  ## Calculate cluster sizes (number of surveys completed per person)
+  print("Cluster sizes:")
+  print(table(table(d_surveys$Rider_ID)))
+  
+  ## Prepare for IPW-adjusted analyses 
+  d_design <- survey::svydesign(
+    ids = ~Rider_ID,
+    weights = ~ipw,
+    data = d_surveys
+  )
+  
+  ## Create empty list to hold fitted models 
+  d_fits <- list()
+  for (micro in microtransit_cols) {
+    ## Fit model using micro for ridership
+    d_fits[[micro]] <- survey::svyolr(
+      formula = as.formula(paste0("wellbeing ~", micro)),
+      design = d_design,
+      method = "logistic"
+    )
+  }
+  
+  # Extract coefficient tables from all models
+  purrr::map_dfr(
+    d_fits,
+    function(fit) {
+      beta <- coef(fit)
+      data.frame(
+        Term = names(beta),
+        Estimate = unname(beta),
+        SE = unname(sqrt(diag(vcov(fit)))[names(beta)])
+      )
+    },
+    .id = "Model"
+    ) |> 
+    dplyr::mutate(
+      LB = Estimate - 1.96 * SE, 
+      UB = Estimate + 1.96 * SE
+    )
 }
 
-# Extract coefficient tables from all models
-tuesday_results <- imap_dfr(
-  tuesday_fits,
-  \(fit, micro) {
-    summary(fit)$coefficients |>
-      as.data.frame() |>
-      rownames_to_column("term") |>
-      mutate(model = micro, .before = 1)
-  }
-)
+## Pretty table 
+daily_models_table <- function(models) {
+  models |> 
+    gt(groupname_col = "Model") |>
+    fmt_number(
+      columns = c(Estimate, SE, LB, UB),
+      decimals = 3
+    ) |>
+    tab_style(
+      style = cell_text(weight = "bold"),
+      locations = cells_body(
+        rows = grepl("weekly", Term) & (LB > 0 | UB < 0)
+      )
+    )
+}
+```
 
-# Pretty table
-tuesday_results |>
-  gt(groupname_col = "model") |>
-  fmt_number(
-    columns = c(Estimate, `Std. Error`, `z value`),
-    decimals = 3
-  ) |>
-  fmt_number(
-    columns = `Pr(>|z|)`,
-    decimals = 4
-  ) |>
-  cols_label(
-    term = "Term",
-    Estimate = "Estimate",
-    `Std. Error` = "SE",
-    `z value` = "z",
-    `Pr(>|z|)` = "p"
-  ) |>
-  tab_header(
-    title = "Tuesday Wellbeing Models",
-    subtitle = "Cumulative link mixed models"
-  )
+### 1.4.1 Monday: Model of Overall Health and Microtransit Ridership
+
+```{r}
+# Fit all microtransit variables' model on Monday 
+monday_models <- run_daily_models(d = "Monday")
+monday_models |>
+  daily_models_table()
+```
+
+### 1.4.2 Tuesday: Model of Vigor and Microtransit Ridership
+
+```{r}
+# Fit all microtransit variables' models on Tuesday 
+tuesday_models <- run_daily_models(d = "Tuesday")
+tuesday_models |>
+  daily_models_table()
+```
+
+### 1.4.3 Wednesday: Model of Physical Health and Microtransit Ridership
+
+```{r}
+# Fit all microtransit variables' models on Wednesday 
+wednesday_models <- run_daily_models(d = "Wednesday")
+wednesday_models |>
+  daily_models_table()
+```
+
+### 1.4.4 Thursday: Model of Mental Health and Microtransit Ridership
+
+```{r}
+# Fit all microtransit variables' models on Thursday 
+thursday_models <- run_daily_models(d = "Thursday")
+thursday_models |>
+  daily_models_table()
+```
+
+### 1.4.5 Friday: Model of Sleep Quality and Microtransit Ridership
+
+```{r}
+# Fit all microtransit variables' models on Friday 
+friday_models <- run_daily_models(d = "Friday")
+friday_models |>
+  daily_models_table()
+```
+
+### 1.4.6 Saturday: Model of Loneliness and Microtransit Ridership
+
+```{r}
+# Fit all microtransit variables' models on Saturday 
+saturday_models <- run_daily_models(d = "Saturday")
+saturday_models |>
+  daily_models_table()
+```
+
+#### 1.4.7 Additional Figures and Descriptions
+
+```{r}
+all_days_models <- monday_models |> 
+  dplyr::bind_rows(tuesday_models) |>
+  dplyr::bind_rows(wednesday_models) |>
+  dplyr::bind_rows(thursday_models) |>
+  dplyr::bind_rows(friday_models) |>
+  dplyr::bind_rows(saturday_models) |> 
+  dplyr::mutate(Day = rep(x = c("Monday", "Tuesday", "Wednesday", 
+                                "Thursday", "Friday", "Saturday"), 
+                          each = 42)) |> 
+  dplyr::filter(grepl(pattern = "weekly", x = Term), 
+                !grepl(pattern = "prop", x = Term)) |> 
+  dplyr::mutate(Term = factor(x = Term, 
+                              levels = c("weekly_mean_ride_distance",
+                                         "weekly_total_ride_distance", 
+                                         #"weekly_prop_rides_completed", 
+                                         "weekly_rides_completed", 
+                                         "weekly_mean_ride_duration",
+                                         "weekly_total_ride_duration", 
+                                         "weekly_rides_requested"), 
+                              labels = c("Mean Distance", 
+                                         "Total Distance", 
+                                         "Rides Completed", 
+                                         "Mean Duration", 
+                                         "Total Duration",
+                                         #"Proportion Completed", 
+                                         "Rides Requested")), 
+                Day = factor(x = Day, 
+                             levels = c("Monday", "Tuesday", "Wednesday", 
+                                        "Thursday", "Friday", "Saturday"), 
+                             labels = c("Monday (Overall Health)", "Tuesday (Vigor)",
+                                        "Wednesday (Physical Health)", 
+                                        "Thursday (Mental Health)", 
+                                        "Friday (Sleep Quality)", 
+                                        "Saturday (Loneliness)"))) 
+plot_micro_coeff_by_day <- all_days_models |> 
+  ggplot(aes(x = Term, y = exp(Estimate), color = Day)) + 
+  geom_hline(yintercept = 1, linetype = "dashed", color = "lightgray") + 
+  geom_point(position = position_dodge(width = 1)) + 
+  geom_segment(aes(y = exp(LB), yend = exp(UB)), 
+               position = position_dodge(width = 1)) + 
+  theme_minimal(16) + 
+  facet_wrap(~Term, scales = "free") + 
+  theme(strip.text = element_blank(), 
+        legend.position = "right", #c(0.83, 0.1), 
+        title = element_text(face = "bold")) + 
+  scale_color_manual(values = plot_colors, 
+                     #guide = guide_legend(ncol = 2), 
+                     labels = scales::label_wrap(12),
+                     name = "Day of Week:") + 
+  labs(x = "Coefficient", y = "Odds Ratio (95% Confidence Interval)")
+plot_micro_coeff_by_day
+ggsave(filename = "~/Documents/wilson_ride/figures/daily_models_microtransit.png", 
+       plot = plot_micro_coeff_by_day, width = 9, height = 5, units = "in", device = "png")
 ```
