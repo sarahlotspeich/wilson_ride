@@ -359,7 +359,7 @@ ggsave(plot = cplot, filename = "~/Documents/wilson_ride/figures/corrplot.png",
 
 ## Logistic Regression Models for Survey Response
 
-We use two logistic regression models together to capture the conditional probability that a rider would (i) start the survey and (ii) complete it given that they started it. These conditional probabilities were then used to inversely weight the final proportional odds regression models for well-being, to account for potential differences between the subset of riders who completed the survey and those who did not. Although the same riders could have multiple ride requests throughout the study period, we used cluster-robust standard errors with rider IDs as the clusters.
+We use two logistic regression models together to capture the conditional probability that a rider would (i) start the survey and (ii) complete it given that they started it. These conditional probabilities were then used to inversely weight the final proportional odds regression models for well-being, to account for potential differences between the subset of riders who completed the survey and those who did not. Since the same riders could have multiple ride requests throughout the study period, we used cluster-robust standard errors with rider IDs as the clusters.
 
 ### Model of Starting the Survey
 
@@ -765,7 +765,7 @@ all_rider_metrics <- all_rider_metrics |>
 
 ## Ordinal Models of Self-Reported Well-Being and Microtransit Ridership
 
-To paraphrase: *We fitted marginal proportional odds regression models to evaluate the association between microtransit utilization and self-reported well-being. To account for potential selection bias due to survey nonresponse, completed surveys were weighted by the inverse of their estimated probability of completion. Standard errors were calculated using a cluster-robust sandwich variance estimator to account for dependence among repeated survey responses from the same rider. Models were fitted using the `svyolr()` function in the R package `survey`.*
+We use cumulative probability models to examine potential associations between the conditional probability that a rider would answer higher (better) on their self-reported well-being measures given their past-week microtransit utilization (based on a few different summary metrics). These models were fit to only rides where the survey was completed, and inverse probability weighting (IPW) using the estimated conditional probabilities of survey completion based on the logistic regression models above to account for potential differences between the subset of riders who completed the survey and those who did not. Since the same riders could have multiple surveys completed on the same day throughout the study period, we used cluster-robust standard errors with rider IDs as the clusters.
 
 ```{r}
 run_daily_models <- function(d) {
