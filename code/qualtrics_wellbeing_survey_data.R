@@ -88,7 +88,11 @@ wellbeing_survey <- wellbeing_survey |>
     study_week = factor(x = study_week, levels = paste("Study Week", 1:8))
   ) |> 
   dplyr::arrange(study_week, desc(progress), start_date_time) ## arrange by week, progress, start date/time
-## NOTE: I didn't have any rows where study_week has NA (prev. Ishara found 2)
+## NOTE: no rows with NA study_week 
+## (the 2 Ishara previously found are Apr 27 and Apr 29, which now fall in Study Week 5. when she was re-coding 
+## she hadn't considered the weeks that didn't offer an incentive which were weeks 1,3,5,7 & 9. Therefore, they were labeled NA. 
+## So rows belonging to Apr 27 and Apr 29, now belonging to week 5 should actually be excluded from the wellbeing_survey dataset.)
+
 
 # Create separate column for numeric part of rider's Via ID
 wellbeing_survey <- wellbeing_survey |> 
